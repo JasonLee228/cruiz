@@ -34,13 +34,13 @@ src/
   car/exterior.ts   차종별 겉모습 / wheel.ts 바퀴 / cockpit.ts 운전석
   car/camera.ts     카메라 모드
   car/gearbox.ts    차종별 자동 변속기 (단, 회전수)
-  audio.ts          주행 소리. 엔진은 회전수별 녹음을 섞어 재생한다
+  audio.ts          주행 소리. 엔진 녹음을 골라 이어 붙이는 일은 engineWorklet.js
   world/path.ts     도로 중심선과 지형 높이 (z의 함수라 이음매 없이 무한)
   world/chunks.ts   80m 청크 단위로 지형·도로·나무 생성/제거
   world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사
   world/ground.ts   땅 재질 / road.ts 도로 / water.ts 바다 / plants.ts 식물 / rocks.ts 바위
   world/landmarks.ts 섬 마을, 대교와 도시, 터널
-scripts/engine-loops.py  녹음을 회전수별 엔진음으로 가공 (결과: public/assets/engine, src/engineLoops.json)
+scripts/engine-cycles.py 엔진 녹음을 사이클 단위로 표시 (결과: public/assets/engine, src/engineCycles.json)
 public/assets/      배경 사진과 바위 모델, 엔진 녹음 (CC0, 출처는 CREDITS.md)
 ```
 

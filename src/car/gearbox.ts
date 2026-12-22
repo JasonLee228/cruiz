@@ -16,7 +16,7 @@ interface Drivetrain {
 export const DRIVETRAINS: Record<CarId, Drivetrain> = {
   classic: { idle: 900, redline: 4000, tops: [10, 18, 27, 40], accel: 6.5, shift: 0.45 },
   hatch: { idle: 800, redline: 6600, tops: [9, 16, 23, 31, 40, 50], accel: 7.5, shift: 0.28 },
-  sports: { idle: 1200, redline: 8200, tops: [14, 21, 28, 36, 46, 58], accel: 11, shift: 0.14 },
+  sports: { idle: 850, redline: 4600, tops: [14, 21, 28, 36, 46, 58], accel: 11, shift: 0.14 },
   suv: { idle: 660, redline: 4000, tops: [8, 13, 20, 28, 37, 48], accel: 6, shift: 0.38 },
   van: { idle: 900, redline: 3900, tops: [8, 15, 24, 36], accel: 5, shift: 0.55 },
 };

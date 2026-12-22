@@ -22,11 +22,11 @@
 # 엔진 소리 출처
 
 모두 [Freesound](https://freesound.org) 의 CC0(퍼블릭 도메인) 녹음입니다. 미리듣기용 음원을 받아
-`scripts/engine-loops.py` 로 회전수별 반복음을 만들었습니다. 게임은 `engine/` 폴더의 파일만 읽습니다.
+음량을 고르고, `scripts/engine-cycles.py` 로 엔진 사이클마다 시각을 표시했습니다. 게임은 `engine/` 폴더의 파일만 읽습니다.
 
 | 파일 | 원본 (Freesound 번호) |
 |---|---|
-| engine/sports | [457560](https://freesound.org/s/457560/) 슈퍼카 가속 (florianreichelt) |
+| engine/sports | [585215](https://freesound.org/s/585215/) Maserati GranTurismo 배기음 (myeclecticself) |
 | engine/hatch | [268622](https://freesound.org/s/268622/) Golf R 배기음, 공회전은 [522221](https://freesound.org/s/522221/) Peugeot 308 |
 | engine/classic | [808983](https://freesound.org/s/808983/) 복원한 Porsche 912 (vukongs) |
 | engine/suv | [840305](https://freesound.org/s/840305/), [840333](https://freesound.org/s/840333/), [840317](https://freesound.org/s/840317/) Porsche Cayenne (Robo9418) |

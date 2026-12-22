@@ -1,7 +1,8 @@
 :root {
   --accent: #fff;
   --accent-text: #4a6fa5;
-  --glass: rgba(255, 255, 255, 0.18);
+  /* backdrop-filter(뒤 화면 흐리기)는 쓰지 않는다. 달리는 동안 매 프레임 다시 계산돼 느려진다. */
+  --glass: rgba(120, 128, 160, 0.42);
 }
 body[data-phase='day'] { --accent: #ffffff; --accent-text: #4a6fa5; }
 body[data-phase='sunset'] { --accent: #f6a5a0; --accent-text: #fff; }
@@ -40,7 +41,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .nav-link:hover, .nav-link.active { opacity: 1; }
 .icon-btn {
   display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%;
-  background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  background: var(--glass);
 }
 .icon-btn svg { width: 18px; height: 18px; }
 .icon-btn[aria-pressed='true'] { opacity: 0.5; }
@@ -50,7 +51,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #settings-panel {
   position: absolute; top: 70px; right: clamp(16px, 5vw, 64px);
   padding: 14px 18px; border-radius: 16px; background: rgba(30, 30, 60, 0.45);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 #settings-panel[hidden] { display: none; }
 
@@ -93,7 +93,7 @@ kbd {
 #hud[hidden] { display: none; }
 .stat {
   display: flex; align-items: baseline; gap: 5px; padding: 8px 18px; border-radius: 999px;
-  background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: var(--glass);
   font-variant-numeric: tabular-nums;
 }
 .stat span { font-size: 24px; font-weight: 800; }
@@ -110,7 +110,7 @@ kbd {
 .car-option {
   display: flex; align-items: center; padding: 8px 16px; border: 2px solid transparent;
   border-radius: 999px; font-size: 15px; font-weight: 700;
-  background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  background: var(--glass);
 }
 .car-option[aria-checked='true'] { border-color: var(--accent); background: rgba(30, 30, 70, 0.4); }
 
@@ -135,16 +135,16 @@ kbd {
 #garage-button {
   display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 18px 0 14px; border: 0; border-radius: 999px;
   font-size: 15px; font-weight: 700;
-  background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: var(--glass);
   transition: background 0.2s ease;
 }
 #garage-button svg { width: 22px; height: 22px; }
 #garage-button:hover, #garage-button[aria-expanded='true'] { background: rgba(30, 30, 70, 0.4); }
 #garage-panel {
   display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 22px;
-  background: rgba(30, 30, 60, 0.35); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: rgba(30, 30, 60, 0.35);
 }
-#garage-panel .car-option { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+#garage-panel .car-option { background: transparent; }
 #garage-panel .car-option:hover { background: var(--glass); }
 #garage-panel .car-option[aria-checked='true'] { background: rgba(30, 30, 70, 0.4); }
 @media (max-width: 560px) {
@@ -164,7 +164,7 @@ kbd {
 @media (max-width: 560px) {
   #btn-phase { display: grid; }
 }
-.hud-btn { height: 44px; border: 0; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.hud-btn { height: 44px; border: 0; }
 .icon-btn.hud-btn { width: 44px; }
 .icon-btn.hud-btn svg { width: 20px; height: 20px; }
 #btn-auto, #btn-manual {
@@ -180,7 +180,7 @@ kbd {
 .pedal {
   display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 7px;
   padding: 0; border: 0; border-radius: 16px;
-  background: var(--glass); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  background: var(--glass);
   box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.35), 0 5px 0 rgba(30, 30, 70, 0.18);
   transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
   touch-action: none;

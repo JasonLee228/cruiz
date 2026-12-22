@@ -18,11 +18,13 @@ export const CLIFF_SIZE = {
   cliffRound: { width: 8.2, front: 0.8 },
 } as const;
 
-interface Rock { position: Float32Array; normal: Float32Array; uv: Float32Array; index: Uint16Array }
+interface Rock { position: Float32Array; normal: Int8Array; uv: Uint16Array; index: Uint16Array }
 const rocks = new Map<RockKind, Rock>();
 
+const SHADE = 200;
 export const rockMaterial = new THREE.MeshLambertMaterial({
   map: textures.rocks, normalMap: textures.rocksNormal, normalScale: new THREE.Vector2(1.2, -1.2), vertexColors: true,
+  color: new THREE.Color().setScalar(255 / SHADE), // 정점 색은 1을 넘지 못하므로 줄여 담고 여기서 되돌린다
   shadowSide: THREE.DoubleSide,
 });
 
@@ -39,8 +41,8 @@ export async function loadRocks(): Promise<void> {
       const t = new Uint16Array(buf, o, m.v * 2); o += pad(m.v * 4);
       rocks.set(kind, {
         position: Float32Array.from(p, (v, i) => (v / 65535) * m.size + m.min[i % 3]),
-        normal: Float32Array.from(n, (v) => v / 127),
-        uv: Float32Array.from(t, (v) => v / 65535),
+        normal: n,
+        uv: t,
         index: new Uint16Array(buf, o, m.i),
       });
     }
@@ -52,28 +54,30 @@ export async function loadRocks(): Promise<void> {
 export interface RockItem { kind: RockKind; x: number; y: number; z: number; rot: number; scale: number; stretch?: number; shade: number; flip?: boolean }
 
 /** 바위들을 메쉬 하나로 합친다 (그리기 호출 1번). flip은 좌우를 뒤집어 같은 바위가 반복돼 보이지 않게 한다. */
-export function buildRocks(items: RockItem[]): THREE.Mesh | null {
+export function* buildRocks(items: RockItem[]): Generator<void, THREE.Mesh | null> {
   const list = items.filter((it) => rocks.has(it.kind));
   if (!list.length) return null;
   let verts = 0, idx = 0;
   for (const it of list) { const r = rocks.get(it.kind)!; verts += r.position.length / 3; idx += r.index.length; }
-  const position = new Float32Array(verts * 3), normal = new Float32Array(verts * 3), uv = new Float32Array(verts * 2), color = new Float32Array(verts * 3);
+  const position = new Float32Array(verts * 3), normal = new Int8Array(verts * 4), uv = new Uint16Array(verts * 2), color = new Uint8Array(verts * 4);
   const index = new Uint32Array(idx);
   let vo = 0, io = 0;
   for (const it of list) {
+    yield;
     const r = rocks.get(it.kind)!;
-    const c = Math.cos(it.rot), s = Math.sin(it.rot), k = it.scale, m = it.flip ? -1 : 1, ky = k * (it.stretch ?? 1);
+    const c = Math.cos(it.rot), s = Math.sin(it.rot), k = it.scale, m = it.flip ? -1 : 1, shade = it.shade * SHADE, ky = k * (it.stretch ?? 1);
     const n = r.position.length / 3;
     for (let i = 0; i < n; i++) {
-      const o = (vo + i) * 3, q = i * 3;
+      const o = (vo + i) * 3, o4 = (vo + i) * 4, q = i * 3;
       const px = r.position[q] * m, pz = r.position[q + 2], nx = r.normal[q] * m, nz = r.normal[q + 2];
       position[o] = it.x + (c * px + s * pz) * k;
       position[o + 1] = it.y + r.position[q + 1] * ky;
       position[o + 2] = it.z + (-s * px + c * pz) * k;
-      normal[o] = c * nx + s * nz;
-      normal[o + 1] = r.normal[q + 1];
-      normal[o + 2] = -s * nx + c * nz;
-      color[o] = color[o + 1] = color[o + 2] = it.shade;
+      normal[o4] = c * nx + s * nz;
+      normal[o4 + 1] = r.normal[q + 1];
+      normal[o4 + 2] = -s * nx + c * nz;
+      color[o4] = color[o4 + 1] = color[o4 + 2] = shade;
+      color[o4 + 3] = 255;
     }
     uv.set(r.uv, vo * 2);
     for (let i = 0; i < r.index.length; i += 3) {
@@ -84,11 +88,12 @@ export function buildRocks(items: RockItem[]): THREE.Mesh | null {
     vo += n;
     io += r.index.length;
   }
+  // 정점 하나를 작은 정수로 담아 그래픽 메모리로 올리는 양을 절반으로 줄인다
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(normal, 4, true));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2, true));
+  g.setAttribute('color', new THREE.BufferAttribute(color, 4, true));
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeBoundingSphere();
   const mesh = new THREE.Mesh(g, rockMaterial);

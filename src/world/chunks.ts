@@ -7,6 +7,7 @@ import { buildPlants, type Plant, type PlantKind } from './plants';
 import { reflect } from './light';
 import { mulberry32, noise2 } from './random';
 import { roadMaterial } from './road';
+import { advance, type Steps } from './steps';
 import { buildRocks, CLIFF_SIZE, type RockItem, type RockKind } from './rocks';
 import { waterMaterial } from './water';
 
@@ -94,7 +95,7 @@ function sweep(z0: number, profile: [number, number][], step = ROAD_STEP): THREE
   return g;
 }
 
-function buildTerrain(z0: number): THREE.BufferGeometry {
+function* buildTerrain(z0: number): Generator<void, THREE.BufferGeometry> {
   const cols = LATERALS.length;
   const count = cols * (ROWS + 1);
   const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2);
@@ -102,6 +103,7 @@ function buildTerrain(z0: number): THREE.BufferGeometry {
   const index: number[] = [];
   const n = new THREE.Vector3();
   for (let r = 0; r <= ROWS; r++) {
+    yield;
     const s = r * ROAD_STEP;
     const zc = z0 - s;
     const len = Math.hypot(roadDX(zc), 1);
@@ -141,11 +143,12 @@ function buildTerrain(z0: number): THREE.BufferGeometry {
 }
 
 /** 오른쪽 바다. 도로를 따라 수면 높이가 오르내린다. depth는 물가 색과 거품에 쓴다. */
-function buildWater(z0: number): THREE.Mesh {
+function* buildWater(z0: number): Generator<void, THREE.Mesh> {
   const cols = [9, 14, 18, 22, 26, 30, 34, 38, 43, 50, 60, 75, 100, 150, 260, 500, 900];
   const rows = 20;
   const pos: number[] = [], uv: number[] = [], depth: number[] = [], index: number[] = [];
   for (let r = 0; r <= rows; r++) {
+    yield;
     const z = z0 - (r / rows) * CHUNK_LENGTH;
     const len = Math.hypot(roadDX(z), 1), cx = roadX(z), y = waterY(z);
     cols.forEach((c, k) => {
@@ -175,7 +178,7 @@ const tint = (rand: () => number, amount: number): [number, number, number] => {
 };
 
 /** 나무와 덤불. 넓은 얼룩(noise)에 따라 침엽수 숲과 활엽수 숲이 갈린다. */
-function scatterTrees(z0: number, rand: () => number): Plant[] {
+function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]> {
   const list: Plant[] = [];
   const add = (kind: PlantKind, x: number, z: number, height: number, sink = 0.15) => {
     const y = terrainY(x, z);
@@ -183,6 +186,7 @@ function scatterTrees(z0: number, rand: () => number): Plant[] {
     list.push({ kind, x, y: y - sink, z, height, rot: rand() * Math.PI * 2, tint: tint(rand, 0.35) });
   };
   for (let i = 0; i < 140; i++) {
+    if (i % 50 === 0) yield;
     const z = z0 - rand() * CHUNK_LENGTH;
     const left = rand() < 0.8;
     const d = left ? 10.5 + Math.pow(rand(), 1.4) * 170 : 11 + rand() * 75;
@@ -196,6 +200,7 @@ function scatterTrees(z0: number, rand: () => number): Plant[] {
     if (fir) add(r < 0.45 ? 'firA' : r < 0.75 ? 'firB' : 'firC', x, z, r < 0.45 ? 13 + rand() * 7 : r < 0.75 ? 10 + rand() * 5 : 6 + rand() * 4);
     else add(r < 0.4 ? 'oak' : r < 0.75 ? 'wide' : 'round', x, z, r < 0.4 ? 6 + rand() * 3.5 : r < 0.75 ? 8 + rand() * 5 : 6.5 + rand() * 3);
   }
+  yield;
   for (let i = 0; i < 70; i++) {
     const z = z0 - rand() * CHUNK_LENGTH;
     const left = rand() < 0.55;
@@ -209,9 +214,10 @@ function scatterTrees(z0: number, rand: () => number): Plant[] {
 }
 
 /** 길가 풀. 가까운 청크에서만 보인다. */
-function scatterGrass(z0: number, rand: () => number): Plant[] {
+function* scatterGrass(z0: number, rand: () => number): Generator<void, Plant[]> {
   const list: Plant[] = [];
   for (let i = 0; i < 1500; i++) {
+    if (i % 100 === 0) yield;
     const z = z0 - rand() * CHUNK_LENGTH;
     const side = rand() < 0.5 ? -1 : 1;
     const d = 5.5 + Math.pow(rand(), 1.7) * 17;
@@ -271,9 +277,10 @@ function scatterRocks(z0: number, rand: () => number): RockItem[] {
   return items;
 }
 
-function buildVillage(z0: number, rand: () => number): THREE.Mesh | null {
+function* buildVillage(z0: number, rand: () => number): Generator<void, THREE.Mesh | null> {
   const b = new BuildingBuilder();
   for (let i = 0; i < 9; i++) {
+    yield;
     const z = z0 - 8 - rand() * (CHUNK_LENGTH - 16);
     if (inTunnel(z, 25) || cliffAt(z) > 0.1) continue;
     const x = roadX(z) - (ROAD_HALF_WIDTH + 17 + rand() * 34) * Math.hypot(roadDX(z), 1);
@@ -347,7 +354,7 @@ const lampPole = ((): THREE.BufferGeometry => {
 const lampLens = new THREE.BoxGeometry(0.66, 0.04, 0.22).rotateZ(-0.05).translate(-2.28, 7.555, 0);
 
 /** 가드레일(W자 단면), 가로등, 급커브 표지판 */
-function buildRoadside(group: THREE.Group, z0: number): void {
+function* buildRoadside(group: THREE.Group, z0: number): Steps {
   const metal: THREE.BufferGeometry[] = [];
   const lenses: THREE.BufferGeometry[] = [];
   const at = new THREE.Vector3();
@@ -362,6 +369,7 @@ function buildRoadside(group: THREE.Group, z0: number): void {
     const wave = [[0, 0.53], [0.075, 0.57], [0.08, 0.63], [0.01, 0.69], [0.08, 0.75], [0.075, 0.81], [0, 0.85]];
     metal.push(sweep(z0, wave.map(([o, y]) => [side * (RAIL_LATERAL - o), y] as [number, number]), 4));
     for (let s = 0; s < CHUNK_LENGTH; s += 4) {
+      if (s % 20 === 0) yield;
       metal.push(put(postGeometry, z0 - s, side * (RAIL_LATERAL + 0.14)));
       metal.push(put(spacerGeometry, z0 - s, side * (RAIL_LATERAL + 0.05)));
     }
@@ -378,6 +386,7 @@ function buildRoadside(group: THREE.Group, z0: number): void {
     const plate = new THREE.Mesh(put(signPlate, z0 - 10, side * (ROAD_HALF_WIDTH + 1.9)), signMaterial);
     group.add(plate);
   }
+  yield;
   const merged = mergeGeometries(metal);
   metal.forEach((g) => g.dispose());
   const mesh = new THREE.Mesh(merged, metalMaterial);
@@ -390,29 +399,49 @@ function buildRoadside(group: THREE.Group, z0: number): void {
   }
 }
 
+/** 가끔만 나오는 길가 소품. 출발 전에 한 번 그려 셰이더를 준비하는 데 쓴다. */
+export function roadsideSamples(): THREE.Group {
+  const group = new THREE.Group();
+  const samples: [THREE.BufferGeometry, THREE.Material][] = [[signPlate, signMaterial], [lampLens, lampGlowMaterial], [yacht, boatMaterial], [yacht, villageMaterial]];
+  for (const [g, m] of samples) {
+    const mesh = new THREE.Mesh(g.clone(), m);
+    mesh.castShadow = mesh.receiveShadow = m === villageMaterial;
+    group.add(mesh);
+  }
+  return group;
+}
+
 class Chunk {
   readonly group = new THREE.Group();
-  readonly grass: THREE.Mesh | null;
+  grass: THREE.Mesh | null = null;
+  readonly steps: Steps = this.build();
 
-  constructor(readonly index: number) {
-    const z0 = -index * CHUNK_LENGTH;
-    const rand = mulberry32(index * 9973 + 17);
+  constructor(readonly index: number) {}
+
+  /** 메쉬를 하나씩 만들어 바로 붙인다. 그래픽 메모리로 올리는 일도 여러 프레임에 나뉜다. */
+  private *build(): Steps {
+    const z0 = -this.index * CHUNK_LENGTH;
+    const rand = mulberry32(this.index * 9973 + 17);
     const add = (mesh: THREE.Object3D | null) => { if (mesh) this.group.add(mesh); };
 
-    const terrain = new THREE.Mesh(buildTerrain(z0), terrainMaterial);
+    const terrain = new THREE.Mesh(yield* buildTerrain(z0), terrainMaterial);
     terrain.receiveShadow = true;
+    terrain.renderOrder = 5; // 땅은 칠하는 비용이 가장 크다. 차·바위·나무를 먼저 그려 가려진 땅은 건너뛴다
     add(terrain);
     const road = new THREE.Mesh(sweep(z0, [[-ROAD_HALF_WIDTH, 0], [0, 0.05], [ROAD_HALF_WIDTH, 0]]), roadMaterial);
     road.receiveShadow = true;
     add(road);
-    buildRoadside(this.group, z0);
-    add(buildRocks(scatterRocks(z0, rand)));
-    add(buildPlants(scatterTrees(z0, rand), true));
-    this.grass = buildPlants(scatterGrass(z0, rand), false);
-    add(this.grass);
-    add(buildWater(z0));
-    if (((index % 5) + 5) % 5 === 2) {
-      const village = buildVillage(z0, rand);
+    yield* buildRoadside(this.group, z0);
+    yield;
+    add(yield* buildRocks(scatterRocks(z0, rand)));
+    add(buildPlants(yield* scatterTrees(z0, rand), true));
+    const grass = buildPlants(yield* scatterGrass(z0, rand), false);
+    if (grass) grass.visible = false; // 가까워지면 ChunkManager가 켠다
+    this.grass = grass;
+    add(grass);
+    add(yield* buildWater(z0));
+    if (((this.index % 5) + 5) % 5 === 2) {
+      const village = yield* buildVillage(z0, rand);
       if (village) village.castShadow = village.receiveShadow = true;
       add(village);
     }
@@ -427,6 +456,7 @@ class Chunk {
 /** 차 앞쪽으로 청크를 만들고, 지나간 청크는 버린다. 메모리는 항상 일정하다. */
 export class ChunkManager {
   private chunks = new Map<number, Chunk>();
+  private building: Chunk | null = null;
 
   constructor(private scene: THREE.Scene) {}
 
@@ -435,23 +465,34 @@ export class ChunkManager {
     const min = current - CHUNKS_BEHIND;
     const max = current + CHUNKS_AHEAD;
 
+    // 첫 프레임은 전부, 그 뒤로는 한 청크를 여러 프레임에 나눠 만든다 (달리는 중에 끊기지 않게)
+    const first = this.chunks.size === 0;
+    // 어쩌다 늦어져 차 바로 앞이 비면 기다리지 않고 마저 만든다
+    const urgent = current + 2;
+    if (this.building && this.building.index <= urgent) {
+      advance(this.building.steps, Infinity);
+      this.building = null;
+    }
+    for (let i = min; i <= max && (first || !this.building); i++) {
+      if (this.chunks.has(i)) continue;
+      const chunk = new Chunk(i);
+      this.building = chunk;
+      this.chunks.set(i, chunk);
+      this.scene.add(chunk.group);
+      if (first || i <= urgent) {
+        advance(chunk.steps, Infinity);
+        this.building = null;
+      }
+    }
+    if (this.building && advance(this.building.steps)) this.building = null;
+
     for (const [index, chunk] of this.chunks) {
       if (index < min || index > max) {
         this.scene.remove(chunk.group);
         chunk.dispose();
         this.chunks.delete(index);
+        if (this.building === chunk) this.building = null;
       } else if (chunk.grass) chunk.grass.visible = Math.abs(index - current) <= GRASS_CHUNKS;
-    }
-    // 한 프레임에 하나씩만 만들어 끊김을 줄인다 (첫 프레임은 전부)
-    const budget = this.chunks.size === 0 ? Infinity : 1;
-    let built = 0;
-    for (let i = min; i <= max && built < budget; i++) {
-      if (!this.chunks.has(i)) {
-        const chunk = new Chunk(i);
-        this.chunks.set(i, chunk);
-        this.scene.add(chunk.group);
-        built++;
-      }
     }
   }
 }

@@ -5,6 +5,7 @@ import { groundMaterial } from './ground';
 import { FIRST, roadDX, roadX, roadY, SECTION, TUNNEL_HALF, waterY } from './path';
 import { buildPlants, type Plant, type PlantKind } from './plants';
 import { reflect } from './light';
+import { advance, type Steps } from './steps';
 import { textures } from './textures';
 import { mulberry32, noise2 } from './random';
 
@@ -69,8 +70,9 @@ class Solids {
     this.parts.push(g);
   }
 
-  build(material: THREE.Material): THREE.Mesh | null {
+  *build(material: THREE.Material): Generator<void, THREE.Mesh | null> {
     if (!this.parts.length) return null;
+    yield;
     const g = mergeGeometries(this.parts);
     this.parts.forEach((p) => p.dispose());
     g.computeBoundingSphere();
@@ -100,7 +102,7 @@ interface Island {
 }
 
 /** 섬: 바위 해안에서 솟아 완만한 언덕으로 이어지는 높이장. sx는 가로로 늘리는 비율. */
-function buildIsland(cx: number, cz: number, R: number, sx: number, bottom: number, shore: number, plateau: number, hill: number, seed: number): Island {
+function* buildIsland(cx: number, cz: number, R: number, sx: number, bottom: number, shore: number, plateau: number, hill: number, seed: number): Generator<void, Island> {
   const height = (dx: number, dz: number) => {
     const x = dx / sx, a = Math.atan2(dz, x);
     const wobble = 0.9 + 0.16 * (noise2(Math.cos(a) * 2.2 + seed, Math.sin(a) * 2.2 + seed) - 0.5) * 2;
@@ -115,6 +117,7 @@ function buildIsland(cx: number, cz: number, R: number, sx: number, bottom: numb
   const A = 96, N = 30;
   const pos: number[] = [], uv: number[] = [], splat: number[] = [], index: number[] = [];
   for (let j = 0; j <= N; j++) {
+    yield;
     const r = Math.pow(j / N, 0.7) * R * 1.12;
     for (let i = 0; i <= A; i++) {
       const a = (i / A) * Math.PI * 2;
@@ -128,6 +131,7 @@ function buildIsland(cx: number, cz: number, R: number, sx: number, bottom: numb
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(index);
+  yield;
   g.computeVertexNormals();
   const n = g.attributes.normal;
   for (let i = 0; i < n.count; i++) {
@@ -168,12 +172,12 @@ function tree(rand: () => number, x: number, y: number, z: number, height: numbe
 }
 
 /** 섬 마을과 등대 */
-function buildHarbor(group: THREE.Group, anchor: number, rand: () => number): void {
+function* buildHarbor(group: THREE.Group, anchor: number, rand: () => number): Steps {
   const solid = new Solids(), beacon = new Solids(), town = new BuildingBuilder();
   const R = 76;
   const cx = seaEdge(anchor + R + 40, anchor - R - 40) + 46 + R;
   const bottom = lowestWater(anchor + R, anchor - R) - 10;
-  const island = buildIsland(cx, anchor, R, 1, bottom, waterY(anchor), 4, 26, anchor * 0.01);
+  const island = yield* buildIsland(cx, anchor, R, 1, bottom, waterY(anchor), 4, 26, anchor * 0.01);
   group.add(island.mesh);
   // 집들: 비탈을 따라 도로 쪽을 보고 늘어선다
   const placed: [number, number][] = [];
@@ -182,6 +186,7 @@ function buildHarbor(group: THREE.Group, anchor: number, rand: () => number): vo
     const dx = Math.cos(a) * rr, dz = Math.sin(a) * rr;
     if (Math.hypot(dx + R * 0.6, dz - R * 0.42) < 13) continue; // 등대 자리
     if (placed.some(([px, pz]) => Math.hypot(px - dx, pz - dz) < 11.5)) continue;
+    yield;
     placed.push([dx, dz]);
     const y = Math.min(island.height(dx - 4, dz), island.height(dx + 4, dz), island.height(dx, dz - 4), island.height(dx, dz + 4));
     town.house(cx + dx, y + 0.8, anchor + dz, 0.95 + rand() * 0.25, -Math.PI / 2 + (rand() - 0.5) * 1.1,
@@ -189,6 +194,7 @@ function buildHarbor(group: THREE.Group, anchor: number, rand: () => number): vo
   }
   const plants: Plant[] = [];
   for (let i = 0; i < 130; i++) {
+    if (i % 20 === 0) yield;
     const a = rand() * Math.PI * 2, rr = Math.sqrt(rand()) * R * 0.82;
     const dx = Math.cos(a) * rr, dz = Math.sin(a) * rr;
     if (Math.hypot(dx + R * 0.6, dz - R * 0.42) < 8 || placed.some(([px, pz]) => Math.hypot(px - dx, pz - dz) < 6)) continue;
@@ -198,7 +204,7 @@ function buildHarbor(group: THREE.Group, anchor: number, rand: () => number): vo
   if (trees) group.add(trees);
   // 등대는 도로 쪽, 다가오는 차에서 잘 보이는 끝자리에
   lighthouse(solid, beacon, cx - R * 0.6, island.height(-R * 0.6, R * 0.42), anchor + R * 0.42, 1.55);
-  addMeshes(group, [solid, paintMaterial], [beacon, beaconMaterial], [town, cityMaterial]);
+  yield* addMeshes(group, [[solid, paintMaterial], [beacon, beaconMaterial]], town);
 }
 
 /** 만(灣)의 배치: 다리가 시작하는 x 와 다리·도시 아래 가장 낮은 수면 */
@@ -207,7 +213,7 @@ function bayLayout(anchor: number): { x0: number; water: number } {
 }
 
 /** 현수교. 다가오는 차에서 옆모습이 보이게 바다를 가로지른다. */
-function buildBridge(group: THREE.Group, anchor: number): void {
+function* buildBridge(group: THREE.Group, anchor: number): Steps {
   const solid = new Solids(), beacon = new Solids();
   const { x0, water } = bayLayout(anchor);
   const L = 380;
@@ -222,7 +228,7 @@ function buildBridge(group: THREE.Group, anchor: number): void {
   // 양 끝 교대: 바위 곶
   for (const s of [-18, L + 18]) {
     const p = at(s, 0);
-    const cape = buildIsland(p.x, p.z, 36, 1, water - 8, waterY(anchor), 9, 6, s + anchor * 0.01);
+    const cape = yield* buildIsland(p.x, p.z, 36, 1, water - 8, waterY(anchor), 9, 6, s + anchor * 0.01);
     group.add(cape.mesh);
   }
   const mid = at(L / 2, 0);
@@ -232,6 +238,7 @@ function buildBridge(group: THREE.Group, anchor: number): void {
     const p = at(L / 2, 0, lat);
     for (const [y, h] of [[-0.8, 0.45], [-3.6, 0.4], [0.7, 0.12]]) solid.add(box(0.4, h, L + 30), BRIDGE, p.x, deck + y, p.z, rotY);
     for (let s = -12; s < L + 12; s += 5) {
+      yield;
       const q = at(s + 2.5, 0, lat);
       const flip = Math.round((s + 12) / 5) % 2 ? 1 : -1;
       solid.add(new THREE.BoxGeometry(0.22, 5.7, 0.22).rotateX(flip * 1.06), BRIDGE, q.x, deck - 2.1, q.z, rotY);
@@ -239,6 +246,7 @@ function buildBridge(group: THREE.Group, anchor: number): void {
   }
   // 접속교 교각
   for (let s = 24; s < L; s += 24) {
+    yield;
     if (s > T1 - 14 && s < T2 + 14) continue;
     const p = at(s, 0);
     for (const lat of [-3.4, 3.4]) {
@@ -250,6 +258,7 @@ function buildBridge(group: THREE.Group, anchor: number): void {
   // 주탑 두 개: 위로 갈수록 가늘어지는 기둥과 가로보
   const towerTop = deck + 54;
   for (const s of [T1, T2]) {
+    yield;
     const base = at(s, 0);
     solid.add(new THREE.CylinderGeometry(9.5, 10.5, 9, 32).scale(1, 1, 0.72).translate(0, 4.5, 0), CONCRETE, base.x, water - 5.5, base.z, rotY);
     for (const side of [-5.9, 5.9]) {
@@ -276,31 +285,33 @@ function buildBridge(group: THREE.Group, anchor: number): void {
       const pts = Array.from({ length: 13 }, (_, i) => { const s = a + ((b - a) * i) / 12; return at(s, cableY(s), lat); });
       solid.add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 40, 0.36, 7), BRIDGE, 0, 0, 0);
     };
-    span(0, T1); span(T1, T2); span(T2, L);
+    for (const [a, b] of [[0, T1], [T1, T2], [T2, L]]) { yield; span(a, b); }
     // 행어: 케이블에서 상판으로 내려오는 가는 줄
     for (let s = 6; s < L - 4; s += 5) {
+      yield;
       const h = cableY(s) - deck;
       if (h < 1.5) continue;
       const p = at(s, 0, lat);
       solid.add(box(0.11, h, 0.11), BRIDGE, p.x, deck, p.z, rotY);
     }
     for (let s = 6; s < L; s += 16) {
+      yield;
       const p = at(s, 0, lat * 0.88);
       solid.add(box(0.14, 4.4, 0.14), C('#7d8285'), p.x, deck, p.z, rotY);
       beacon.add(new THREE.SphereGeometry(0.4, 8, 6), LAMP, p.x, deck + 4.6, p.z);
     }
   }
-  addMeshes(group, [solid, paintMaterial], [beacon, beaconMaterial]);
+  yield* addMeshes(group, [[solid, paintMaterial], [beacon, beaconMaterial]]);
 }
 
 /** 다리 너머 맞은편 해안의 도시 (다가오는 차에서 다리 뒤로 스카이라인이 보인다) */
-function buildCity(group: THREE.Group, anchor: number, rand: () => number): void {
+function* buildCity(group: THREE.Group, anchor: number, rand: () => number): Steps {
   const beacon = new Solids(), solid = new Solids(), city = new BuildingBuilder();
   const { x0, water } = bayLayout(anchor);
   const R = 74, SX = 2.1;
   const cx = x0 + 96 + R * SX, cz = anchor - 180;
   const shore = waterY(anchor);
-  const island = buildIsland(cx, cz, R, SX, water - 10, shore, 3, 0, anchor * 0.02);
+  const island = yield* buildIsland(cx, cz, R, SX, water - 10, shore, 3, 0, anchor * 0.02);
   group.add(island.mesh);
   const ground = shore + 2.4;
   const plants: Plant[] = [];
@@ -310,6 +321,7 @@ function buildCity(group: THREE.Group, anchor: number, rand: () => number): void
     const x = cx + Math.cos(a) * rr * R * SX, z = cz + Math.sin(a) * rr * R;
     const w = 9 + rand() * 9;
     if (placed.some(([px, pz, pw]) => Math.abs(px - x) < (pw + w) / 2 + 2.5 && Math.abs(pz - z) < (pw + w) / 2 + 2.5)) continue;
+    yield;
     placed.push([x, z, w]);
     // 가운데로 갈수록 높은 스카이라인
     const core = Math.exp(-((rr / 0.4) ** 2));
@@ -340,6 +352,7 @@ function buildCity(group: THREE.Group, anchor: number, rand: () => number): void
   }
   // 물가 가로수와 가로등
   for (let i = 0; i < 90; i++) {
+    if (i % 15 === 0) yield;
     const a = (i / 90) * Math.PI * 2;
     const dx = Math.cos(a) * R * SX * 0.86, dz = Math.sin(a) * R * 0.86;
     if (i % 2) plants.push(tree(rand, cx + dx, island.height(dx, dz), cz + dz, 6 + rand() * 4));
@@ -347,7 +360,7 @@ function buildCity(group: THREE.Group, anchor: number, rand: () => number): void
   }
   const trees = buildPlants(plants, false);
   if (trees) group.add(trees);
-  addMeshes(group, [solid, paintMaterial], [beacon, beaconMaterial], [city, cityMaterial]);
+  yield* addMeshes(group, [[solid, paintMaterial], [beacon, beaconMaterial]], city);
 }
 
 /** 도로 중심에서 옆으로 lateral, 위로 lift 만큼 떨어진 점 (chunks.ts 의 roadPoint 와 같다) */
@@ -358,7 +371,7 @@ function roadPoint(z: number, lateral: number, lift: number, out = new THREE.Vec
 }
 
 /** 도로를 덮는 산을 뚫고 지나가는 터널. 콘크리트 갱문, 타일 벽, 천장 조명. */
-function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): void {
+function* buildTunnel(group: THREE.Group, anchor: number, rand: () => number): Steps {
   const z0 = anchor + TUNNEL_HALF;
   const z1 = anchor - TUNNEL_HALF;
   const seed = anchor * 0.013;
@@ -379,6 +392,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   const rows = Math.round((z0 - z1) / STEP);
   const LAMP_GAP = 9;
   for (let r = 0; r <= rows; r++) {
+    if (r % 8 === 0) yield;
     const s = r * STEP;
     const glow = 0.5 + 0.5 * Math.cos(((s - LAMP_GAP / 2) / LAMP_GAP) * Math.PI * 2);
     inner.forEach(([lat, h], i) => {
@@ -419,6 +433,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   const hillRows = 30;
   const vertex = (z: number, lat: number, h: number) => { roadPoint(z, lat, h, p); hp.push(p.x, p.y, p.z); huv.push(p.x, p.z - anchor); };
   for (let r = 0; r <= hillRows; r++) {
+    yield;
     const z = z0 - ((z0 - z1) * r) / hillRows;
     lats.forEach((lat, i) => {
       vertex(z, lat, hillH(lat, z));
@@ -433,6 +448,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
     const fine: number[] = [];
     for (let l = -48; l <= 36; l += 1) fine.push(l);
     const base = hp.length / 3;
+    yield;
     fine.forEach((lat, i) => {
       const lo = archTop(lat), hiY = Math.max(hillH(lat, z), lo + 0.2);
       for (let k = 0; k <= ROWS; k++) {
@@ -451,6 +467,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   hg.setAttribute('position', new THREE.Float32BufferAttribute(hp, 3));
   hg.setAttribute('uv', new THREE.Float32BufferAttribute(huv, 2));
   hg.setIndex(hi);
+  yield;
   hg.computeVertexNormals();
   const splat: number[] = [];
   for (let i = 0; i < hp.length / 3; i++) {
@@ -465,6 +482,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   // 갱문: 바위 앞으로 나온 콘크리트 테두리
   const portal = new Solids();
   for (const front of [true, false]) {
+    yield;
     const z = front ? z0 : z1;
     const shape = new THREE.Shape(arc(RIM + 0.5).map(([x, y]) => new THREE.Vector2(x, y)));
     shape.holes.push(new THREE.Path(arc(INNER - 0.02).map(([x, y]) => new THREE.Vector2(x, y))));
@@ -474,6 +492,7 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   }
 
   const plants: Plant[] = [];
+  yield;
   for (let i = 0; i < 90; i++) {
     const lat = -46 + rand() * 78;
     const z = z1 + 3 + rand() * (z0 - z1 - 6);
@@ -482,32 +501,38 @@ function buildTunnel(group: THREE.Group, anchor: number, rand: () => number): vo
   }
   const trees = buildPlants(plants, true);
   if (trees) group.add(trees);
-  addMeshes(group, [portal, tunnelPortalMaterial], [lamps, tunnelLampMaterial]);
+  yield* addMeshes(group, [[portal, tunnelPortalMaterial], [lamps, tunnelLampMaterial]]);
 }
 
-function addMeshes(group: THREE.Group, ...parts: [{ build(m: THREE.Material): THREE.Mesh | null }, THREE.Material][]): void {
-  for (const [builder, material] of parts) {
-    const mesh = builder.build(material);
+function* addMeshes(group: THREE.Group, solids: [Solids, THREE.Material][], buildings?: BuildingBuilder): Steps {
+  for (const [solid, material] of solids) {
+    const mesh = yield* solid.build(material);
     if (mesh) group.add(mesh);
   }
+  yield;
+  const mesh = buildings?.build(cityMaterial);
+  if (mesh) group.add(mesh);
 }
 
-type Part = (group: THREE.Group, anchor: number, rand: () => number) => void;
-/** 랜드마크마다 나눠 만드는 조각. 한 프레임에 한 조각만 만들어 끊김을 줄인다. */
+type Part = (group: THREE.Group, anchor: number, rand: () => number) => Steps;
 const PARTS: Record<Kind, Part[]> = {
   harbor: [buildHarbor],
   bay: [buildBridge, buildCity],
   tunnel: [buildTunnel],
 };
 
-interface Section {
-  group: THREE.Group;
-  built: number;
+function* buildSection(group: THREE.Group, s: number): Steps {
+  const parts = PARTS[Landmarks.kindAt(s)];
+  for (let i = 0; i < parts.length; i++) yield* parts[i](group, Landmarks.anchorOf(s), mulberry32(s * 7919 + i * 31 + 101));
 }
+
+export const disposeGroup = (group: THREE.Group) => group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
 
 /** 차 앞쪽 구간의 랜드마크를 만들고, 지나간 것은 버린다. */
 export class Landmarks {
-  private sections = new Map<number, Section>();
+  private sections = new Map<number, THREE.Group>();
+  /** 지금 만드는 중인 구간. 여러 프레임에 나눠 만들어 끊김을 막는다. */
+  private building: { s: number; steps: Steps } | null = null;
 
   constructor(private scene: THREE.Scene) {}
 
@@ -519,6 +544,13 @@ export class Landmarks {
     return -(section * SECTION + FIRST);
   }
 
+  /** 랜드마크를 종류별로 하나씩 만들어 준다. 출발 전에 한 번 그려 셰이더와 텍스처를 준비하는 데 쓴다. */
+  static samples(): THREE.Group {
+    const group = new THREE.Group();
+    KINDS.forEach((_, s) => advance(buildSection(group, s), Infinity));
+    return group;
+  }
+
   update(carZ: number, night: number): void {
     // 밤 정도에 따라 불빛 밝기만 바꾼다 (재질 공유라 랜드마크 수와 무관하게 상수 비용)
     cityMaterial.emissiveIntensity = Math.max(0, night - 0.1) * 1.5;
@@ -526,26 +558,23 @@ export class Landmarks {
 
     const min = Math.ceil((-carZ - BEHIND - FIRST) / SECTION);
     const max = Math.floor((-carZ + AHEAD - FIRST) / SECTION);
-    for (const [s, section] of this.sections) {
+    for (const [s, group] of this.sections) {
       if (s < min || s > max) {
-        this.scene.remove(section.group);
-        section.group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+        this.scene.remove(group);
+        disposeGroup(group);
         this.sections.delete(s);
+        if (this.building?.s === s) this.building = null;
       }
     }
-    // 한 프레임에 한 조각만 만든다
-    for (let s = Math.max(min, 0); s <= max; s++) {
-      let section = this.sections.get(s);
-      const parts = PARTS[Landmarks.kindAt(s)];
-      if (section && section.built >= parts.length) continue;
-      if (!section) {
-        section = { group: new THREE.Group(), built: 0 };
-        this.sections.set(s, section);
-        this.scene.add(section.group);
-      }
-      parts[section.built](section.group, Landmarks.anchorOf(s), mulberry32(s * 7919 + section.built * 31 + 101));
-      section.built++;
-      break;
+    const first = this.sections.size === 0;
+    for (let s = Math.max(min, 0); s <= max && !this.building; s++) {
+      if (this.sections.has(s)) continue;
+      const group = new THREE.Group();
+      this.sections.set(s, group);
+      this.scene.add(group);
+      this.building = { s, steps: buildSection(group, s) };
     }
+    // 출발 화면에서 보이는 첫 랜드마크만 한 번에 만든다
+    if (this.building && advance(this.building.steps, first ? Infinity : undefined)) this.building = null;
   }
 }

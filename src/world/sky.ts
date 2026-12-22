@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { light, setEnvironment, SKY_GLSL, skyUniforms, SUN_AZIMUTH } from './light';
 import { buildMountains } from './mountains';
 
@@ -50,10 +51,16 @@ export class Sky {
   private dome: THREE.Mesh;
   private mix = light.skyMix.value;
   private envScene = new THREE.Scene();
-  private envMix = new THREE.Vector3(-1, 0, 0);
+  /** 분위기마다 미리 구워 둔 반사용 환경맵과, 지금 시각에 맞게 둘을 섞은 결과 */
+  private envMaps: THREE.Texture[] = [];
   private envTarget: THREE.WebGLRenderTarget | null = null;
-  private envWait = 0;
-  private pmrem: THREE.PMREMGenerator | null = null;
+  private envBlend = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { a: { value: null }, b: { value: null }, t: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D a; uniform sampler2D b; uniform float t; varying vec2 vUv; void main(){ gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), t); }',
+    depthTest: false, depthWrite: false,
+  }));
+  private envAt = -1;
   private c = new THREE.Color();
 
   constructor(scene: THREE.Scene, startTime = 0.08) {
@@ -86,6 +93,7 @@ export class Sky {
           }`,
       }),
     );
+    this.mountains.renderOrder = 9;
     this.dome.renderOrder = 10; // 가려진 하늘은 그리지 않도록 불투명한 것 뒤에 그린다
     this.dome.frustumCulled = false;
     scene.add(this.dome, this.mountains);
@@ -125,28 +133,52 @@ export class Sky {
     this.time = { day: 0.1, sunset: 0.34, night: 0.69 }[phase];
   }
 
-  /** 하늘이 눈에 띄게 바뀌었을 때만 반사용 환경맵을 다시 만든다 (많아야 2초에 한 번). */
-  updateEnvironment(renderer: THREE.WebGLRenderer, dt: number): void {
-    this.envWait -= dt;
-    const moved = this.envMix.distanceTo(this.mix);
-    if (moved < 0.03 || (this.envWait > 0 && moved < 0.5)) return;
-    this.envWait = 2;
-    this.envMix.copy(this.mix);
-    this.pmrem ??= new THREE.PMREMGenerator(renderer);
-    const next = this.pmrem.fromScene(this.envScene, 0, 0.1, 20);
-    const old = this.envTarget;
-    this.envTarget = next;
-    setEnvironment(next.texture);
-    old?.dispose();
+  /** 분위기마다 환경맵을 하나씩 굽는다. 무거우므로 출발 전에 한 번만 한다. */
+  private bakeEnvironments(renderer: THREE.WebGLRenderer): void {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const mix = this.mix.clone(), haze = light.haze.value.clone();
+    this.envMaps = MOODS.map((m) => {
+      this.mix.set(...m.sky);
+      light.haze.value.setRGB(...m.fog);
+      return pmrem.fromScene(this.envScene, 0, 0.1, 20).texture;
+    });
+    this.mix.copy(mix);
+    light.haze.value.copy(haze);
+    pmrem.dispose();
+    const { width, height } = this.envMaps[0].image as { width: number; height: number };
+    this.envTarget = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.envTarget.texture.mapping = THREE.CubeUVReflectionMapping;
+    setEnvironment(this.envTarget.texture);
+  }
+
+  /** 반사용 환경맵을 지금 시각에 맞춘다. 구워 둔 두 장을 섞기만 해서 달리는 중에도 가볍다. */
+  updateEnvironment(renderer: THREE.WebGLRenderer): void {
+    if (!this.envTarget) this.bakeEnvironments(renderer);
+    const { i, t } = this.moodAt();
+    if (Math.abs(i + t - this.envAt) < 0.01) return;
+    this.envAt = i + t;
+    const u = (this.envBlend.material as THREE.ShaderMaterial).uniforms;
+    u.a.value = this.envMaps[i];
+    u.b.value = this.envMaps[(i + 1) % MOODS.length];
+    u.t.value = t;
+    renderer.setRenderTarget(this.envTarget);
+    this.envBlend.render(renderer);
+    renderer.setRenderTarget(null);
+  }
+
+  /** 지금 분위기(i)에서 다음 분위기로 넘어간 정도(t) */
+  private moodAt(): { i: number; t: number } {
+    const f = this.time * MOODS.length;
+    const i = Math.floor(f) % MOODS.length;
+    return { i, t: THREE.MathUtils.smoothstep(f - Math.floor(f), 0, 1) };
   }
 
   update(dt: number, focus: THREE.Vector3): void {
     this.time = (this.time + dt / DAY_LENGTH) % 1;
     light.time.value = (light.time.value + dt) % 1000;
-    const f = this.time * MOODS.length;
-    const a = MOODS[Math.floor(f) % MOODS.length];
-    const b = MOODS[(Math.floor(f) + 1) % MOODS.length];
-    const t = THREE.MathUtils.smoothstep(f - Math.floor(f), 0, 1);
+    const { i, t } = this.moodAt();
+    const a = MOODS[i];
+    const b = MOODS[(i + 1) % MOODS.length];
     const mix = (x: number, y: number) => THREE.MathUtils.lerp(x, y, t);
 
     this.mix.set(mix(a.sky[0], b.sky[0]), mix(a.sky[1], b.sky[1]), mix(a.sky[2], b.sky[2]));

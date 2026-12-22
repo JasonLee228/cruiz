@@ -3,20 +3,19 @@ import './world/fog'; // 재질을 만들기 전에 안개 셰이더를 바꿔 �
 import { Car } from './car/car';
 import { CameraRig } from './car/camera';
 import { Input } from './input';
-import { ChunkManager, setNightLights } from './world/chunks';
+import { ChunkManager, roadsideSamples, setNightLights } from './world/chunks';
 import { loadRocks } from './world/rocks';
 import { texturesReady } from './world/textures';
 import { Sky } from './world/sky';
-import { Landmarks } from './world/landmarks';
+import { disposeGroup, Landmarks } from './world/landmarks';
 import { loadCarId, mountCarPicker } from './ui/carPicker';
 import { createPost } from './post';
 import { Quality } from './quality';
 import { Sound } from './audio';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-renderer.setSize(window.innerWidth, window.innerHeight);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false }); // 장면은 post.ts의 MSAA 버퍼에 그린다
+renderer.debug.checkShaderErrors = import.meta.env.DEV; // 배포판에서는 셰이더마다 결과를 기다리지 않는다
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -170,10 +169,38 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  post.resize(window.innerWidth, window.innerHeight);
+  quality.resize();
   rig.resize();
 });
+
+/** 값이 바뀔 때만 쓴다. 같은 글자라도 다시 쓰면 브라우저가 화면을 새로 배치한다. */
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/**
+ * 출발 전에 게임에 나오는 것을 화면 밖 것까지 모두 한 번 그려 본다.
+ * 셰이더와 텍스처가 이때 준비되므로 터널이나 도시를 처음 만날 때 멈칫하지 않는다.
+ */
+function warmUp(): void {
+  car.update(0, input.state);
+  sky.update(0, car.object.position);
+  sky.updateEnvironment(renderer);
+  world.update(car.z);
+  landmarks.update(car.z, sky.night);
+  post.setNight(1);
+  const samples = Landmarks.samples().add(roadsideSamples());
+  scene.add(samples);
+  const culled: THREE.Object3D[] = [];
+  scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
+  for (const cockpit of [false, true]) {
+    car.setCockpit(cockpit);
+    post.render();
+  }
+  for (const o of culled) o.frustumCulled = true;
+  scene.remove(samples);
+  disposeGroup(samples);
+}
 
 const clock = new THREE.Clock();
 let elapsed = 0;
@@ -195,13 +222,13 @@ function frame(): void {
   rig.update(dt, car, elapsed);
   sound.update(car.speed, input.state.throttle, sky.night);
 
-  hudSpeed.textContent = Math.round(car.speed * 3.6).toString();
-  hudDistance.textContent = (car.distance / 1000).toFixed(1);
+  setText(hudSpeed, Math.round(car.speed * 3.6).toString());
+  setText(hudDistance, (car.distance / 1000).toFixed(1));
 
   post.setNight(sky.night);
   setNightLights(sky.night);
-  sky.updateEnvironment(renderer, dt);
-  post.render(dt);
+  sky.updateEnvironment(renderer);
+  post.render();
   requestAnimationFrame(frame);
 }
 
@@ -210,6 +237,8 @@ function frame(): void {
 
 // 배경 사진과 바위 모델(약 4MB)을 먼저 받고 시작한다. 실패해도 멈추지 않는다.
 void Promise.all([texturesReady, loadRocks()]).then(() => {
+  warmUp();
+  clock.getDelta();
   document.body.classList.add('ready');
   requestAnimationFrame(frame);
 });

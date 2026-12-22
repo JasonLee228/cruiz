@@ -1,147 +1,124 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { mulberry32 } from './random';
-import { addHaze } from './haze';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+import { light, setEnvironment, SKY_GLSL, skyUniforms, SUN_AZIMUTH } from './light';
+import { buildMountains } from './mountains';
 
 /** 하루 한 바퀴 (초). 4분이면 노을과 밤을 금방 만난다. */
 const DAY_LENGTH = 240;
 
 interface Mood {
-  sky: string;
-  top: string;
-  fog: string;
+  /** 하늘 사진 섞는 비율: 낮, 노을, 밤 */
+  sky: [number, number, number];
+  /** 안개 색 = 수평선 색 (선형 HDR) */
+  fog: [number, number, number];
   sun: string;
   sunIntensity: number;
+  /** 위에서 내려오는 하늘빛, 아래에서 올라오는 땅빛 */
+  up: string;
+  down: string;
   ambient: number;
   night: number;
 }
 
 // 시간 0 = 아침. 순서대로 보간하며 돈다.
 const MOODS: Mood[] = [
-  { sky: '#bfe3f2', top: '#6fb6ea', fog: '#d3ebf2', sun: '#fff3d8', sunIntensity: 1.9, ambient: 1.7, night: 0 }, // 아침
-  { sky: '#c4e6f5', top: '#5aa9e6', fog: '#d6edf5', sun: '#ffffff', sunIntensity: 2.0, ambient: 1.8, night: 0 }, // 한낮
-  { sky: '#ffd0a8', top: '#a98ad6', fog: '#f9cfb3', sun: '#ffb88a', sunIntensity: 1.6, ambient: 1.4, night: 0 }, // 노을
-  { sky: '#f4a6b6', top: '#7a6bc2', fog: '#e9a8bc', sun: '#ff9a86', sunIntensity: 0.9, ambient: 1.0, night: 0.5 }, // 해질녘
-  { sky: '#4a4a8c', top: '#171a45', fog: '#3a3a78', sun: '#9fb0ff', sunIntensity: 0.7, ambient: 1.05, night: 1 }, // 밤
-  { sky: '#8a78c0', top: '#2b2c66', fog: '#6c5ea6', sun: '#d2bfff', sunIntensity: 0.8, ambient: 1.1, night: 0.7 }, // 새벽
+  { sky: [1, 0, 0], fog: [0.74, 0.82, 0.95], sun: '#ffeed2', sunIntensity: 4.2, up: '#b9d2f2', down: '#7a7560', ambient: 3.0, night: 0 }, // 아침
+  { sky: [1, 0, 0], fog: [0.74, 0.83, 0.96], sun: '#fff4e2', sunIntensity: 4.4, up: '#bcd5f5', down: '#7a7560', ambient: 3.1, night: 0 }, // 한낮
+  { sky: [0, 1, 0], fog: [0.62, 0.4, 0.38], sun: '#ff9a52', sunIntensity: 3.2, up: '#a99cc8', down: '#6b5348', ambient: 2.3, night: 0.12 }, // 노을
+  { sky: [0, 0.4, 0.6], fog: [0.2, 0.17, 0.25], sun: '#e88f7a', sunIntensity: 0.9, up: '#7d7fb5', down: '#3c3640', ambient: 1.3, night: 0.75 }, // 해질녘
+  { sky: [0, 0, 1], fog: [0.042, 0.062, 0.1], sun: '#a9c4ff', sunIntensity: 0.55, up: '#5f7fc0', down: '#1d2230', ambient: 1.15, night: 1 }, // 밤
+  { sky: [0.25, 0.25, 0.5], fog: [0.3, 0.29, 0.38], sun: '#ffc9a0', sunIntensity: 1.3, up: '#8f9cc9', down: '#4a4650', ambient: 1.6, night: 0.45 }, // 새벽
 ];
 
-const FAR_ROCK = { low: new THREE.Color('#8e9dcc'), high: new THREE.Color('#b9c4e6') };
-const NEAR_HILL = { low: new THREE.Color('#7fa48e'), high: new THREE.Color('#a3c19b') };
-const SNOW = new THREE.Color('#f7f9ff');
+const dir = (azimuth: number, elevation: number) => {
+  const e = THREE.MathUtils.degToRad(elevation);
+  return new THREE.Vector3(Math.cos(azimuth) * Math.cos(e), Math.sin(e), Math.sin(azimuth) * Math.cos(e));
+};
+// 사진 속 해·달과 같은 방위. 고도는 그림자가 너무 길어지지 않게 노을과 밤만 조금 높인다.
+const SUNS = [dir(SUN_AZIMUTH.day, 48), dir(SUN_AZIMUTH.sunset, 11), dir(SUN_AZIMUTH.night, 32)];
 
-/**
- * 각진 산 하나. 원뿔을 울퉁불퉁하게 비틀고, 면마다 높이에 따라 색을 칠한다 (높은 산은 꼭대기가 눈).
- * 바닥은 수평선 아래(-25)에 묻는다.
- */
-function mountain(
-  rand: () => number, x: number, z: number, radius: number, height: number, snow: boolean,
-  tone: { low: THREE.Color; high: THREE.Color },
-): THREE.BufferGeometry {
-  const sides = 7 + Math.floor(rand() * 3);
-  const g = new THREE.ConeGeometry(radius, height, sides, 3);
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  const moved = new Map<string, [number, number, number]>();
-  const leanX = (rand() - 0.5) * radius * 0.35;
-  const leanZ = (rand() - 0.5) * radius * 0.35;
-  for (let i = 0; i < pos.count; i++) {
-    const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
-    const key = `${px.toFixed(2)},${py.toFixed(2)},${pz.toFixed(2)}`;
-    let m = moved.get(key);
-    if (!m) {
-      const t = py / height + 0.5; // 0 바닥 .. 1 꼭대기
-      const k = 0.75 + rand() * 0.5;
-      // 꼭대기 쪽은 한쪽으로 기울여 비대칭 능선을 만든다
-      m = [px * k + leanX * t, py + (t > 0 && t < 1 ? (rand() - 0.5) * height * 0.08 : 0), pz * k + leanZ * t];
-      moved.set(key, m);
-    }
-    pos.setXYZ(i, m[0], m[1], m[2]);
-  }
-  const flat = g.toNonIndexed();
-  g.dispose();
-  flat.translate(x, height / 2 - 25, z);
-  flat.computeVertexNormals();
-  const p = flat.attributes.position as THREE.BufferAttribute;
-  const n = flat.attributes.normal as THREE.BufferAttribute;
-  const colors = new Float32Array(p.count * 3);
-  const c = new THREE.Color();
-  for (let f = 0; f < p.count; f += 3) {
-    const cy = (p.getY(f) + p.getY(f + 1) + p.getY(f + 2)) / 3;
-    const t = THREE.MathUtils.clamp((cy + 25) / height, 0, 1);
-    const up = n.getY(f);
-    if (snow && t > 0.62 + (1 - up) * 0.15) c.copy(SNOW);
-    else c.copy(tone.low).lerp(tone.high, t).multiplyScalar(0.92 + rand() * 0.12);
-    for (let k = 0; k < 3; k++) c.toArray(colors, (f + k) * 3);
-  }
-  flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return flat;
-}
+const DOME_VERTEX = 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
 
 export class Sky {
   readonly sun = new THREE.DirectionalLight('#ffffff', 2.5);
   readonly hemi = new THREE.HemisphereLight('#ffffff', '#8fb27a', 1);
   readonly fog: THREE.Fog;
-  readonly background = new THREE.Color();
   /** 0..1, 헤드라이트 켤 정도 */
   night = 0;
   time: number;
 
-  private clouds = new THREE.Group();
-  private cloudMaterial = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true, fog: false });
-  private mountains = new THREE.Group();
-  private stars: THREE.Points;
-  private sunDisc: THREE.Mesh;
+  private mountains = buildMountains();
   private dome: THREE.Mesh;
-  private domeUniforms = {
-    top: { value: new THREE.Color() },
-    bottom: { value: new THREE.Color() },
-    glow: { value: new THREE.Color() },
-    sunDir: { value: new THREE.Vector3(0.1, 0.2, -1) },
-    glowAmount: { value: 0 },
-  };
-  private haze = { value: new THREE.Color() };
+  private mix = light.skyMix.value;
+  private envScene = new THREE.Scene();
+  /** 분위기마다 미리 구워 둔 반사용 환경맵과, 지금 시각에 맞게 둘을 섞은 결과 */
+  private envMaps: THREE.Texture[] = [];
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private envBlend = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { a: { value: null }, b: { value: null }, t: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: 'uniform sampler2D a; uniform sampler2D b; uniform float t; varying vec2 vUv; void main(){ gl_FragColor = mix(texture2D(a, vUv), texture2D(b, vUv), t); }',
+    depthTest: false, depthWrite: false,
+  }));
+  private envAt = -1;
+  private c = new THREE.Color();
 
   constructor(scene: THREE.Scene, startTime = 0.08) {
     this.time = startTime;
-    this.fog = new THREE.Fog('#d3ebf2', 70, 560);
+    this.fog = new THREE.Fog('#ffffff', 40, 730);
     scene.fog = this.fog;
-    scene.background = this.background;
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     const cam = this.sun.shadow.camera;
-    cam.left = -45; cam.right = 45; cam.top = 45; cam.bottom = -45; cam.near = 1; cam.far = 260;
-    this.sun.shadow.bias = -0.0005;
+    cam.left = -48; cam.right = 48; cam.top = 48; cam.bottom = -48; cam.near = 1; cam.far = 300;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
     scene.add(this.sun, this.sun.target, this.hemi);
 
-    this.buildMountains();
-    this.buildClouds();
-    this.stars = this.buildStars();
-    this.sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(1, 32),
-      new THREE.MeshBasicMaterial({ color: '#fff4c8', fog: false, depthWrite: false }),
-    );
+    const domeUniforms = { ...skyUniforms, haze: light.haze };
     this.dome = new THREE.Mesh(
-      new THREE.SphereGeometry(1300, 24, 16),
+      new THREE.SphereGeometry(1300, 32, 20),
       new THREE.ShaderMaterial({
-        uniforms: this.domeUniforms,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `varying vec3 vDir; uniform vec3 top; uniform vec3 bottom; uniform vec3 glow; uniform vec3 sunDir; uniform float glowAmount;
+        uniforms: domeUniforms, side: THREE.BackSide, depthWrite: false, fog: false,
+        vertexShader: DOME_VERTEX,
+        // 수평선 가까이는 안개 색으로 이어져 지형 끝과 하늘 사이에 선이 생기지 않는다
+        fragmentShader: `varying vec3 vDir; uniform vec3 haze; ${SKY_GLSL}
           void main(){
-            float h = clamp(vDir.y, 0.0, 1.0);
-            vec3 c = mix(bottom, top, smoothstep(0.0, 0.55, h));
-            float g = pow(max(dot(normalize(vDir), normalize(sunDir)), 0.0), 6.0);
-            c += glow * g * glowAmount;
+            vec3 d = normalize(vDir);
+            vec3 c = mix(haze, min(skyColor(d), vec3(1.9)), smoothstep(-0.005, 0.11, d.y)); // 블룸은 등불에만: 하늘은 문턱값 아래로
             gl_FragColor = vec4(c, 1.0);
+            #include <tonemapping_fragment>
             #include <colorspace_fragment>
           }`,
       }),
     );
-    this.dome.renderOrder = -10;
-    scene.add(this.dome, this.mountains, this.clouds, this.stars, this.sunDisc);
+    this.mountains.renderOrder = 9;
+    this.dome.renderOrder = 10; // 가려진 하늘은 그리지 않도록 불투명한 것 뒤에 그린다
+    this.dome.frustumCulled = false;
+    scene.add(this.dome, this.mountains);
+
+    // 차 도장·유리에 비칠 주변: 같은 하늘 + 어두운 땅 + 숲 윤곽
+    this.envScene.add(new THREE.Mesh(
+      new THREE.SphereGeometry(10, 48, 32),
+      new THREE.ShaderMaterial({
+        uniforms: domeUniforms, side: THREE.BackSide,
+        vertexShader: DOME_VERTEX,
+        fragmentShader: `varying vec3 vDir; uniform vec3 haze; ${SKY_GLSL}
+          void main(){
+            vec3 d = normalize(vDir);
+            float a = atan(d.z, d.x);
+            // 왼쪽(-x)은 숲과 절벽이 높고 오른쪽은 바다라 낮다
+            float ridge = mix(0.03, 0.2, 1.0 - smoothstep(-0.7, 0.3, d.x)) + 0.03 * sin(a * 9.0) + 0.02 * sin(a * 23.0 + 1.0);
+            vec3 ground = haze * mix(vec3(0.10, 0.11, 0.07), vec3(0.23, 0.23, 0.22), 1.0 - smoothstep(-0.35, -0.02, d.y));
+            vec3 s = skyColor(d);
+            // 노을 사진의 해 언저리는 한계값에 잘려 연두색으로 비치므로 따뜻한 흰빛으로 되돌린다
+            float l = max(s.r, s.g);
+            s = mix(s, vec3(1.0, 0.84, 0.64) * min(l, 2.4), smoothstep(0.8, 1.8, l) * skyMix.y);
+            gl_FragColor = vec4(mix(ground, s, smoothstep(ridge - 0.02, ridge + 0.03, d.y)), 1.0);
+          }`,
+      }),
+    ));
   }
 
   /** UI 테마용: 지금이 낮 / 노을 / 밤 중 어디인지 */
@@ -153,121 +130,81 @@ export class Sky {
   }
 
   setPhase(phase: 'day' | 'sunset' | 'night'): void {
-    this.time = { day: 0.1, sunset: 0.37, night: 0.7 }[phase];
+    this.time = { day: 0.1, sunset: 0.34, night: 0.69 }[phase];
   }
 
-  private buildMountains(): void {
-    // 먼 산맥(푸른빛, 눈 덮인 봉우리)과 그 앞 낮은 언덕 두 겹. 겹마다 한 메쉬로 합친다.
-    const rand = mulberry32(4242);
-    const far: THREE.BufferGeometry[] = [];
-    const near: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 28; i++) {
-      const a = (i / 28) * Math.PI * 2 + rand() * 0.15;
-      const h = 70 + rand() * 90;
-      far.push(mountain(rand, Math.cos(a) * 820, Math.sin(a) * 820, 110 + rand() * 80, h, h > 120, FAR_ROCK));
-    }
-    // 정면 오른쪽(해 옆)에 시안처럼 크게 솟은 설산 하나
-    far.push(mountain(rand, 420, -900, 330, 210, true, FAR_ROCK));
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2 + rand() * 0.2;
-      const r = 540 + rand() * 60;
-      near.push(mountain(rand, Math.cos(a) * r, Math.sin(a) * r, 90 + rand() * 70, 45 + rand() * 45, false, NEAR_HILL));
-    }
-    this.mountains.add(
-      new THREE.Mesh(mergeGeometries(far), this.hazeMaterial(0.42)),
-      new THREE.Mesh(mergeGeometries(near), this.hazeMaterial(0.3)),
-    );
-    far.forEach((g) => g.dispose());
-    near.forEach((g) => g.dispose());
+  /** 분위기마다 환경맵을 하나씩 굽는다. 무거우므로 출발 전에 한 번만 한다. */
+  private bakeEnvironments(renderer: THREE.WebGLRenderer): void {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const mix = this.mix.clone(), haze = light.haze.value.clone();
+    this.envMaps = MOODS.map((m) => {
+      this.mix.set(...m.sky);
+      light.haze.value.setRGB(...m.fog);
+      return pmrem.fromScene(this.envScene, 0, 0.1, 20).texture;
+    });
+    this.mix.copy(mix);
+    light.haze.value.copy(haze);
+    pmrem.dispose();
+    const { width, height } = this.envMaps[0].image as { width: number; height: number };
+    this.envTarget = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.envTarget.texture.mapping = THREE.CubeUVReflectionMapping;
+    setEnvironment(this.envTarget.texture);
   }
 
-  /** 정점 색에 하늘(안개)빛을 일정 비율 섞는 재질. 멀수록 많이 섞어 공기 원근감을 낸다. */
-  private hazeMaterial(amount: number): THREE.MeshLambertMaterial {
-    const m = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, fog: false });
-    return addHaze(m, this.haze, { value: amount });
+  /** 반사용 환경맵을 지금 시각에 맞춘다. 구워 둔 두 장을 섞기만 해서 달리는 중에도 가볍다. */
+  updateEnvironment(renderer: THREE.WebGLRenderer): void {
+    if (!this.envTarget) this.bakeEnvironments(renderer);
+    const { i, t } = this.moodAt();
+    if (Math.abs(i + t - this.envAt) < 0.01) return;
+    this.envAt = i + t;
+    const u = (this.envBlend.material as THREE.ShaderMaterial).uniforms;
+    u.a.value = this.envMaps[i];
+    u.b.value = this.envMaps[(i + 1) % MOODS.length];
+    u.t.value = t;
+    renderer.setRenderTarget(this.envTarget);
+    this.envBlend.render(renderer);
+    renderer.setRenderTarget(null);
   }
 
-  private buildClouds(): void {
-    // 구름 조각을 모두 한 InstancedMesh로 그린다 (조각마다 그리기 호출이 생기지 않게)
-    const geo = new THREE.IcosahedronGeometry(1, 1);
-    const puffs: THREE.Matrix4[] = [];
-    const q = new THREE.Quaternion();
-    for (let i = 0; i < 18; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const r = 200 + Math.random() * 380;
-      const cx = Math.cos(a) * r;
-      const cy = 80 + Math.random() * 50;
-      const cz = Math.sin(a) * r;
-      const n = 3 + Math.floor(Math.random() * 3);
-      for (let j = 0; j < n; j++) {
-        puffs.push(new THREE.Matrix4().compose(
-          new THREE.Vector3(cx + j * 16 - n * 8, cy + Math.random() * 4, cz + Math.random() * 8),
-          q,
-          new THREE.Vector3(14 + Math.random() * 10, 7 + Math.random() * 5, 12 + Math.random() * 8),
-        ));
-      }
-    }
-    const mesh = new THREE.InstancedMesh(geo, this.cloudMaterial, puffs.length);
-    puffs.forEach((m, i) => mesh.setMatrixAt(i, m));
-    this.clouds.add(mesh);
-  }
-
-  private buildStars(): THREE.Points {
-    const positions: number[] = [];
-    for (let i = 0; i < 600; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.random() * Math.PI * 0.45;
-      const r = 900;
-      positions.push(r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta));
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    const m = new THREE.PointsMaterial({ color: '#ffffff', size: 2, sizeAttenuation: false, fog: false, transparent: true, opacity: 0 });
-    return new THREE.Points(g, m);
+  /** 지금 분위기(i)에서 다음 분위기로 넘어간 정도(t) */
+  private moodAt(): { i: number; t: number } {
+    const f = this.time * MOODS.length;
+    const i = Math.floor(f) % MOODS.length;
+    return { i, t: THREE.MathUtils.smoothstep(f - Math.floor(f), 0, 1) };
   }
 
   update(dt: number, focus: THREE.Vector3): void {
     this.time = (this.time + dt / DAY_LENGTH) % 1;
-    const f = this.time * MOODS.length;
-    const a = MOODS[Math.floor(f) % MOODS.length];
-    const b = MOODS[(Math.floor(f) + 1) % MOODS.length];
-    const t = THREE.MathUtils.smoothstep(f - Math.floor(f), 0, 1);
+    light.time.value = (light.time.value + dt) % 1000;
+    const { i, t } = this.moodAt();
+    const a = MOODS[i];
+    const b = MOODS[(i + 1) % MOODS.length];
+    const mix = (x: number, y: number) => THREE.MathUtils.lerp(x, y, t);
 
-    this.background.set(a.sky).lerp(new THREE.Color(b.sky), t);
-    this.domeUniforms.bottom.value.copy(this.background);
-    this.domeUniforms.top.value.set(a.top).lerp(new THREE.Color(b.top), t);
-    this.fog.color.set(a.fog).lerp(new THREE.Color(b.fog), t);
-    this.sun.color.set(a.sun).lerp(new THREE.Color(b.sun), t);
-    this.sun.intensity = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t);
-    this.hemi.intensity = THREE.MathUtils.lerp(a.ambient, b.ambient, t);
-    this.hemi.color.copy(this.fog.color).lerp(new THREE.Color('#ffffff'), 0.5);
-    this.night = THREE.MathUtils.lerp(a.night, b.night, t);
-    // 구름 아랫면이 너무 어두워지지 않도록 하늘빛을 받아 은은하게 밝힌다.
-    this.cloudMaterial.emissive.copy(this.fog.color).multiplyScalar(0.7);
-    (this.stars.material as THREE.PointsMaterial).opacity = Math.max(0, this.night - 0.3) * 1.4;
+    this.mix.set(mix(a.sky[0], b.sky[0]), mix(a.sky[1], b.sky[1]), mix(a.sky[2], b.sky[2]));
+    this.fog.color.setRGB(mix(a.fog[0], b.fog[0]), mix(a.fog[1], b.fog[1]), mix(a.fog[2], b.fog[2]));
+    light.haze.value.copy(this.fog.color);
+    this.sun.color.set(a.sun).lerp(this.c.set(b.sun), t);
+    this.sun.intensity = mix(a.sunIntensity, b.sunIntensity);
+    this.hemi.color.set(a.up).lerp(this.c.set(b.up), t);
+    this.hemi.groundColor.set(a.down).lerp(this.c.set(b.down), t);
+    this.hemi.intensity = mix(a.ambient, b.ambient);
+    this.night = mix(a.night, b.night);
+    light.night.value = this.night;
+    light.sunColor.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
 
-    // 해는 하루 동안 하늘을 가로지른다. 그림자는 차 주변에만 드리운다.
-    const angle = this.time * Math.PI * 2;
-    this.sun.position.set(focus.x + Math.cos(angle) * 80 + 40, focus.y + 90 + Math.sin(angle) * 30, focus.z + 50);
-    this.sun.target.position.copy(focus);
-
-    // 해 원반: 낮에는 높이, 노을에는 수평선 근처에 걸린다.
-    const elev = Math.cos((this.time - 0.17) * Math.PI * 2);
-    this.sunDisc.visible = elev > -0.05;
-    this.sunDisc.position.set(focus.x + 120, Math.max(elev, -0.05) * 380 + 20, focus.z - 760);
-    this.sunDisc.scale.setScalar(55 + (1 - Math.max(elev, 0)) * 30);
-    (this.sunDisc.material as THREE.MeshBasicMaterial).color.copy(this.sun.color).lerp(new THREE.Color('#fff4c8'), 0.4).multiplyScalar(1.6);
-    this.domeUniforms.glow.value.copy(this.sun.color);
-    this.domeUniforms.glowAmount.value = 0.5 * (1 - Math.max(elev, 0) * 0.6) * (this.night > 0.8 ? 0.3 : 1);
-    this.domeUniforms.sunDir.value.set(120, this.sunDisc.position.y, -760);
-    this.haze.value.copy(this.fog.color);
-    this.dome.position.set(focus.x, 0, focus.z);
-    this.sunDisc.lookAt(focus.x, this.sunDisc.position.y, focus.z + 400);
+    // 해(달)는 하늘 사진 속 위치에서 비춘다. 그림자는 차 주변에만 드리운다.
+    const d = light.sunDir.value.set(0, 0, 0);
+    SUNS.forEach((s, i) => d.addScaledVector(s, this.mix.getComponent(i)));
+    d.normalize();
+    // 그림자 범위를 앞쪽으로 밀고 texel 단위로 옮겨, 달릴 때 그림자 가장자리가 떨리지 않게 한다
+    const step = 96 / this.sun.shadow.mapSize.x * 16;
+    const target = this.sun.target.position;
+    target.set(Math.round(focus.x / step) * step, Math.round(focus.y / step) * step, Math.round((focus.z - 22) / step) * step);
+    this.sun.position.copy(target).addScaledVector(d, 150);
 
     // 먼 배경은 차를 따라다녀 끝없이 멀리 있는 것처럼 보인다.
-    this.mountains.position.set(focus.x, 0, focus.z);
-    this.stars.position.set(focus.x, 0, focus.z);
-    this.clouds.position.set(focus.x, 0, focus.z);
-    this.clouds.rotation.y += dt * 0.004;
+    this.dome.position.set(focus.x, focus.y, focus.z);
+    this.mountains.position.set(focus.x, focus.y, focus.z);
   }
 }

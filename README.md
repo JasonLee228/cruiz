@@ -27,11 +27,18 @@ npm run build    # dist/ 에 정적 빌드
 src/
   main.ts           진입점, 게임 루프
   input.ts          키보드/터치 입력
-  car/car.ts        로우폴리 차량과 주행
+  car/car.ts        주행 (속도, 핸들, 차선)
+  car/models.ts     차 5종의 치수와 색
+  car/shell.ts      차체 곡면을 만드는 함수와 부품 조립
+  car/paint.ts      도장 그림: 창문, 문틈, 등화류를 미터 좌표로 그려 차체에 투영
+  car/exterior.ts   차종별 겉모습 / wheel.ts 바퀴 / cockpit.ts 운전석
   car/camera.ts     카메라 모드
   world/path.ts     도로 중심선과 지형 높이 (z의 함수라 이음매 없이 무한)
   world/chunks.ts   80m 청크 단위로 지형·도로·나무 생성/제거
-  world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 구름, 산, 별
+  world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사
+  world/ground.ts   땅 재질 / road.ts 도로 / water.ts 바다 / plants.ts 식물 / rocks.ts 바위
+  world/landmarks.ts 섬 마을, 대교와 도시, 터널
+public/assets/      배경 사진과 바위 모델 (CC0, 출처는 CREDITS.md)
 ```
 
 백엔드 없음. `npm run build` 결과물을 GitHub Pages 등 정적 호스팅에 올리면 돼요.

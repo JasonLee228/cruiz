@@ -53,7 +53,7 @@ export class Car {
   private halfWidth = 0.95;
   private night = 0;
   headlight!: THREE.SpotLight;
-  private tail!: THREE.MeshBasicMaterial;
+  private glow!: CarModel['glow'];
   private model!: THREE.Group;
   /** 한 번 만든 차는 보관해 두고, 다시 고를 때 그대로 꺼내 쓴다. */
   private built = new Map<string, CarModel>();
@@ -77,7 +77,7 @@ export class Car {
     this.wheels = m.wheels;
     this.wheelRadius = m.wheelRadius;
     this.headlight = m.headlight;
-    this.tail = m.tail;
+    this.glow = m.glow;
     if (this.cockpit && this.cockpit !== m.cockpit) this.showCockpit(this.cockpit, false);
     this.cockpit = m.cockpit;
     this.showCockpit(m.cockpit, this.inCockpit);
@@ -89,7 +89,7 @@ export class Car {
     this.place();
   }
 
-  /** 운전석 뷰에서는 실내를 보이고, 안에서 안 보이는 바퀴·후미등은 숨긴다. */
+  /** 운전석 뷰에서는 실내를 보이고, 안에서 안 보이는 바퀴는 숨긴다. */
   setCockpit(on: boolean): void {
     if (on === this.inCockpit) return;
     this.inCockpit = on;
@@ -108,10 +108,10 @@ export class Car {
   setNight(amount: number): void {
     this.night = amount;
     this.headlight.intensity = amount * 160;
-    this.tail.color.setRGB(0.54 + amount * 0.46, 0.16 + amount * 0.1, 0.16 + amount * 0.1);
-    // 실내: 낮에는 제 색, 밤에는 푸르스름하게 어두워진다. 계기판은 밤에도 은은하게 보인다.
-    this.cockpit.interior.color.setRGB(1 - amount * 0.72, 1 - amount * 0.72, 1 - amount * 0.6);
-    this.cockpit.dial.color.setRGB(0.85 - amount * 0.25, 0.85 - amount * 0.2, 0.85 - amount * 0.12);
+    this.headlight.visible = amount > 0.01; // 켜 두기만 해도 모든 화소가 계산하므로 낮에는 뺀다
+    // 낮에도 주간등과 후미등은 옅게 켜 둔다
+    this.glow.value = 0.35 + amount * 1.5;
+    this.cockpit.dial.color.setScalar(1 - amount * 0.35);
   }
 
   update(dt: number, input: InputState): void {

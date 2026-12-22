@@ -10,7 +10,7 @@ const KEY = 'cruiz.sound';
 
 /**
  * 엔진음은 CC0 실제 녹음을 사이클 단위로 이어 재생한다 (engineWorklet.js, 출처는 public/assets/CREDITS.md).
- * 녹음 구간마다 [첫 사이클의 시각(s), 이후 사이클의 길이(0.01ms) ...]. scripts/engine-cycles.py가 만든다.
+ * 녹음 구간마다 [녹음 번호, 첫 사이클의 시각(s), 이후 사이클의 길이(0.01ms) ...]. scripts/engine-cycles.py가 만든다.
  */
 const CYCLES = engineCycles as Record<CarId, number[][]>;
 
@@ -215,9 +215,9 @@ export class Sound {
     filter.frequency.value = TONE[id].closed;
     filter.Q.value = 0.5;
     filter.connect(out).connect(this.engineBus);
-    const tracks = CYCLES[id].map(([first, ...lengths]) => {
+    const tracks = CYCLES[id].map(([take, first, ...lengths]) => {
       let t = first;
-      return [t, ...lengths.map((d) => (t += d / 1e5))];
+      return { take, times: [t, ...lengths.map((d) => (t += d / 1e5))] };
     });
     const node = new AudioWorkletNode(ctx, 'engine', { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { samples, tracks } });
     const rpm = node.parameters.get('rpm')!;

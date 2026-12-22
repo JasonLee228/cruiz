@@ -49,6 +49,10 @@ export class Car {
   /** 오토: 차선 변경. 지금 향하는 차선과, 옮겨 가는 경로(from → to, 진행도 t). */
   private lane = { from: LANE, to: LANE, t: 1, wait: 0 };
   private wasAuto = false;
+  /** 오토가 속도까지 맡는다. 시작 화면에서는 끄고 천천히 달린다. */
+  autoPace = false;
+  /** 오토: 지금 기분(최고 속도 대비 비율), 다음에 바꿀 때까지, 사용자가 속도를 만진 뒤 기다리는 시간 (s) */
+  private pace = { mood: 0.7, wait: 0, hold: 0 };
 
   private wheels: THREE.Mesh[] = [];
   private wheelRadius = 0.38;
@@ -131,6 +135,7 @@ export class Car {
     let steerInput = input.steer;
     const auto = input.mode === 'auto';
     if (auto) steerInput = this.autoSteer(dt, !this.wasAuto);
+    if (auto && this.autoPace) this.autoSpeed(dt, input.throttle, !this.wasAuto);
     this.wasAuto = auto;
     this.steer = THREE.MathUtils.damp(this.steer, steerInput, 8, dt);
 
@@ -178,6 +183,31 @@ export class Car {
       this.wheelTurn = THREE.MathUtils.damp(this.wheelTurn, turn, 6, dt);
       this.cockpit.steering.rotation.z = -this.wheelTurn * 1.7;
     }
+  }
+
+  /**
+   * 자동 주행의 속도: 멈춰 있으면 출발하고, 달리면서 여유 있게 갔다가 속도를 냈다가 한다. 급한 굽이 앞에서는 미리 줄인다.
+   * 사용자가 속도 키를 누르면 그 속도를 5초 동안 지킨 뒤 다시 맡는다.
+   */
+  private autoSpeed(dt: number, throttle: number, entered: boolean): void {
+    const p = this.pace;
+    if (entered) p.hold = p.wait = 0;
+    if (throttle !== 0) p.hold = 5;
+    p.hold -= dt;
+    if (p.hold > 0) return;
+    p.wait -= dt;
+    if (p.wait <= 0) {
+      p.wait = 9 + Math.random() * 12;
+      p.mood = p.mood > 0.7 ? 0.5 + Math.random() * 0.15 : 0.78 + Math.random() * 0.17;
+    }
+    let curve = 0;
+    for (let d = 10; d <= 70; d += 20) {
+      curve = Math.max(curve, Math.abs(roadYaw(this.z - d - 10) - roadYaw(this.z - d + 10)) / 20);
+    }
+    const goal = Math.min(this.maxSpeed * p.mood, Math.sqrt(3.5 / Math.max(curve, 1e-4)));
+    // 목표를 지금 속도 가까이 두고 움직여야 가속이 부드럽다
+    const from = THREE.MathUtils.clamp(this.targetSpeed, this.speed - 3, this.speed + 4);
+    this.targetSpeed = from + THREE.MathUtils.clamp(goal - from, -4 * dt, 5 * dt);
   }
 
   /**

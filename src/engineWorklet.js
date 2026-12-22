@@ -19,7 +19,7 @@ class Engine extends AudioWorkletProcessor {
     this.port.onmessage = () => { this.alive = false; };
     // cycles: 재생할 수 있는 사이클. next는 녹음에서 바로 이어지는 사이클의 번호(없으면 -1).
     this.cycles = [];
-    for (const t of tracks) {
+    for (const { take, times: t } of tracks) {
       for (let i = 0; i + 1 < t.length; i++) {
         const a = Math.max(0, i - 3);
         const b = Math.min(t.length - 1, i + 4);
@@ -28,6 +28,7 @@ class Engine extends AudioWorkletProcessor {
           len: (t[i + 1] - t[i]) * sampleRate,
           rpm: (120 * (b - a)) / (t[b] - t[a]),
           next: i + 2 < t.length ? this.cycles.length + 1 : -1,
+          take,
           used: -1e9,
         });
       }
@@ -41,7 +42,9 @@ class Engine extends AudioWorkletProcessor {
     for (const c of this.cycles) {
       if (c.next < 0) continue;
       const off = Math.abs(Math.log(c.rpm / rpm));
-      const cost = off * 9 + 2.5 * Math.exp((c.used - this.tick) / 40) + Math.random();
+      // 정속에서 다른 녹음으로 왔다 갔다 하면 음색이 흔들리므로, 되도록 같은 녹음에 머문다
+      const other = this.cur && this.cur.take !== c.take ? 1.2 : 0;
+      const cost = other + off * 9 + 2.5 * Math.exp((c.used - this.tick) / 40) + Math.random();
       if (cost < bestCost) { bestCost = cost; best = c; }
     }
     return best;
@@ -68,7 +71,7 @@ class Engine extends AudioWorkletProcessor {
     } else {
       this.old = next; // 녹음의 다음 사이클을 줄이면서 새 사이클을 키운다
       this.cur = this.pick(rpm);
-      this.left = 6 + Math.random() * 14;
+      this.left = 25 + Math.random() * 40;
     }
     this.cur.used = this.tick;
   }

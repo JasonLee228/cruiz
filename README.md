@@ -40,6 +40,7 @@ src/
   world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사
   world/ground.ts   땅 재질 / road.ts 도로 / water.ts 바다 / plants.ts 식물 / rocks.ts 바위
   world/landmarks.ts 섬 마을, 대교와 도시, 터널
+scripts/check-gearbox.ts 변속기 점검 (단이 오르락내리락하지 않는지)
 scripts/engine-cycles.py 엔진 녹음을 사이클 단위로 표시 (결과: public/assets/engine, src/engineCycles.json)
 public/assets/      배경 사진과 바위 모델, 엔진 녹음 (CC0, 출처는 CREDITS.md)
 ```

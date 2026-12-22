@@ -59,6 +59,8 @@ function updateFps(raw: number): void {
 const hud = document.getElementById('hud')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudGear = document.getElementById('hud-gear')!;
+const hudGearUnit = hudGear.nextElementSibling as HTMLElement;
+const hudRev = document.getElementById('hud-rev')!;
 const hudDistance = document.getElementById('hud-distance')!;
 const hudMode = document.getElementById('hud-mode')!;
 const startScreen = document.getElementById('start')!;
@@ -163,6 +165,7 @@ function start(): void {
   pedals.hidden = false;
   input.active = true;
   input.setMode(input.freeMode);
+  car.autoPace = true;
   syncMode();
   car.targetSpeed = 22;
 }
@@ -230,6 +233,8 @@ function frame(): void {
 
   setText(hudSpeed, Math.round(car.speed * 3.6).toString());
   setText(hudGear, String(car.gearbox.gear));
+  hudRev.style.transform = `scaleX(${car.gearbox.rev.toFixed(2)})`;
+  setText(hudGearUnit, ['▼', '단', '▲'][car.gearbox.recent + 1]);
   setText(hudDistance, (car.distance / 1000).toFixed(1));
 
   post.setNight(sky.night);

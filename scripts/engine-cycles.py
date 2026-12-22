@@ -19,11 +19,21 @@ MARGIN = 0.06  # 구간 앞뒤에 더 붙이는 길이(s)
 # k: 따라가는 선 / 엔진 사이클(크랭크 두 바퀴) 주파수. rpm = 선 / k * 120
 # tracks: (녹음, k, [(초, Hz), ...]),  loops: (rpm, 쓸 녹음 번호들)
 CARS = {
-    # 8기통 GT. 뒤에 다른 차의 웅웅거림(85.5Hz)이 깔려 있어 가속 구간에서 지운다
-    'sports': dict(hum=('585215', 85.5, 8.3), tracks=[
-        ('585215', 8, [(0.2, 57), (7.7, 57)]),
-        ('585215', 8, [(8.4, 111), (8.7, 145), (9.0, 163), (9.25, 188), (9.5, 214), (9.68, 215)]),
-        ('585215', 8, [(10.1, 168), (10.4, 182), (10.6, 183), (10.9, 194), (11.3, 206), (11.6, 206), (11.9, 213), (12.1, 210)]),
+    # 크로스플레인 8기통. 낮은 회전은 Challenger 배기음, 높은 회전은 전력 가속하는 Camaro의 실제 주행음.
+    # 두 녹음의 음색 차이는 match로 줄인다 (맞출 녹음, 기준 녹음).
+    'sports': dict(match=('760645', '370277'), tracks=[
+        ('370277', 8, [(3.75, 255), (3.9, 285), (4.15, 315), (4.4, 290), (4.7, 250), (5.0, 215)]),
+        ('370277', 8, [(5.9, 312), (6.25, 345), (6.6, 388), (7.0, 425)]),
+        ('370277', 8, [(8.0, 312), (9.0, 365), (9.75, 407)]),
+        ('370277', 8, [(10.45, 280), (12.5, 345), (14.6, 401)]),
+        ('370277', 8, [(15.35, 309), (17.6, 346)]),
+        ('760645', 8, [(41.0, 57), (43.2, 53), (45.8, 48), (48.5, 45)]),
+        ('760645', 8, [(98.6, 72), (99.3, 77), (100.2, 78), (101.0, 73), (102.2, 66)]),
+        ('760645', 8, [(167.5, 90), (168.5, 97), (169.8, 90), (171.1, 77)]),
+        ('760645', 8, [(91.5, 106), (92.5, 119), (93.15, 129)]),
+        ('760645', 8, [(106.4, 74), (107.0, 83), (107.6, 95), (108.2, 112), (109.0, 130), (109.7, 150), (110.3, 175), (110.9, 202), (111.65, 221)]),
+        ('760645', 8, [(152.9, 117), (153.5, 128), (154.4, 140), (155.3, 160), (156.1, 178)]),
+        ('760645', 8, [(156.8, 137), (157.4, 145), (158.1, 162), (158.8, 185), (159.6, 197), (160.7, 189), (162.0, 172), (163.3, 148), (164.3, 123)]),
     ]),
     # 4기통 터보 해치백 (공회전만 다른 해치백)
     'hatch': dict(tracks=[
@@ -149,13 +159,22 @@ def build(job):
     spec, cache = CARS[car], {}
     parts, table, at, shapes = [], [], 0, []
     m = int(MARGIN * SR)
+    if 'match' in spec:
+        src, ref = spec['match']
+        for sid in (src, ref): cache[sid] = load(folder, sid)
+        # 비슷한 회전수의 소리끼리 대역별 세기를 비교해 차이의 60%만큼 보정한다
+        def tone(sid):
+            g = [(t[0][0], t[-1][0]) for i, k, t in spec['tracks'] if i == sid and max(f for _, f in t) > 190 and min(f for _, f in t) < 330]
+            y = np.concatenate([cache[sid][int(a * SR):int(b * SR)] for a, b in g])
+            f, P = sg.welch(y / np.sqrt((y * y).mean()), SR, nperseg=4096)
+            return f, gaussian_filter1d(10 * np.log10(np.interp(np.geomspace(40, 20000, 200), f, P) + 1e-15), 8, mode='nearest')
+        diff = np.clip(0.6 * (tone(ref)[1] - tone(src)[1]), -9, 9)
+        spectrum = np.fft.rfft(cache[src])
+        hz = np.fft.rfftfreq(len(cache[src]), 1 / SR)
+        cache[src] = np.fft.irfft(spectrum * 10 ** (np.interp(hz, np.geomspace(40, 20000, 200), diff) / 20), len(cache[src]))
     for sid, k, guide in spec['tracks']:
         if sid not in cache:
             cache[sid] = load(folder, sid)
-            hum = spec.get('hum')
-            if hum and hum[0] == sid:
-                n = int(hum[2] * SR)
-                cache[sid][n:] = sg.filtfilt(*sg.iirnotch(hum[1], 6, SR), cache[sid])[n:]
         x = cache[sid]
         t, f = track(x, guide, k)
         ts = np.arange(int(t[0] * SR), min(int(t[-1] * SR), len(x) - m))
@@ -191,8 +210,9 @@ def build(job):
     pcm = np.concatenate(parts).astype(np.float32).tobytes()
     dst = ROOT / 'public/assets/engine' / f'{car}.mp3'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-b:a', '128k', '-map_metadata', '-1', dst], input=pcm, check=True)
-    # 구간마다 [첫 시각(s), 이후 사이클 길이(0.01ms) ...]
-    return car, [[t[0], *(round((b - a) * 1e5) for a, b in zip(t, t[1:]))] for t in table]
+    # 구간마다 [녹음 번호(차 안에서 0부터), 첫 시각(s), 이후 사이클 길이(0.01ms) ...]
+    sids = list(dict.fromkeys(sid for sid, _, _ in spec['tracks']))
+    return car, [[sids.index(sid), t[0], *(round((b - a) * 1e5) for a, b in zip(t, t[1:]))] for (sid, _, _), t in zip(spec['tracks'], table)]
 
 
 def main(folder, *only):

@@ -44,13 +44,16 @@ fpsToggle.addEventListener('change', () => {
 const QUALITY_LABEL = { high: '높음', medium: '중간', low: '낮음' } as const;
 let fpsFrames = 0;
 let fpsTime = 0;
+let fpsWorst = 0;
 function updateFps(raw: number): void {
   fpsFrames++;
   fpsTime += raw;
+  fpsWorst = Math.max(fpsWorst, raw);
   if (fpsTime < 0.5) return;
-  if (!fpsBox.hidden) fpsBox.textContent = `${Math.round(fpsFrames / fpsTime)} fps · 화질 ${QUALITY_LABEL[quality.level]}`;
+  if (!fpsBox.hidden) fpsBox.textContent = `${Math.round(fpsFrames / fpsTime)} fps · 최대 ${Math.round(fpsWorst * 1000)}ms · 화질 ${QUALITY_LABEL[quality.level]} ${canvas.width}×${canvas.height}`;
   fpsFrames = 0;
   fpsTime = 0;
+  fpsWorst = 0;
 }
 
 const hud = document.getElementById('hud')!;
@@ -193,7 +196,9 @@ function warmUp(): void {
   scene.add(samples);
   const culled: THREE.Object3D[] = [];
   scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
-  for (const cockpit of [false, true]) {
+  // 셰이더는 전조등이 켜졌을 때와 꺼졌을 때가 다르다
+  for (const night of [0, 1]) for (const cockpit of [false, true]) {
+    car.setNight(night);
     car.setCockpit(cockpit);
     post.render();
   }

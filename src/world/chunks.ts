@@ -8,7 +8,7 @@ import { reflect } from './light';
 import { mulberry32, noise2 } from './random';
 import { roadMaterial } from './road';
 import { advance, type Steps } from './steps';
-import { buildRocks, CLIFF_SIZE, type RockItem, type RockKind } from './rocks';
+import { buildRocks, CLIFF_SIZE, setRocksFar, type RockItem, type RockKind } from './rocks';
 import { waterMaterial } from './water';
 
 const CHUNK_LENGTH = 80;
@@ -18,6 +18,8 @@ const ROAD_STEP = 2;
 const ROWS = CHUNK_LENGTH / ROAD_STEP;
 /** 풀은 이 청크 거리 안에서만 그린다 */
 const GRASS_CHUNKS = 1;
+/** 바위는 이 청크 거리부터 성긴 모양으로 그린다 */
+const ROCKS_FAR = 3;
 
 // 지형 열 간격: 도로 옆은 촘촘하게, 먼 산은 성기게
 const COLUMNS = [ROAD_HALF_WIDTH, 5.2, 6.4, 8, 10, 11.2, 12.5, 14, 16, 19, 23, 28, 34, 41, 50, 62, 78, 98, 125, 165, 220, 300];
@@ -414,6 +416,7 @@ export function roadsideSamples(): THREE.Group {
 class Chunk {
   readonly group = new THREE.Group();
   grass: THREE.Mesh | null = null;
+  rocks: THREE.Mesh | null = null;
   readonly steps: Steps = this.build();
 
   constructor(readonly index: number) {}
@@ -433,7 +436,8 @@ class Chunk {
     add(road);
     yield* buildRoadside(this.group, z0);
     yield;
-    add(yield* buildRocks(scatterRocks(z0, rand)));
+    this.rocks = yield* buildRocks(scatterRocks(z0, rand));
+    add(this.rocks);
     add(buildPlants(yield* scatterTrees(z0, rand), true));
     const grass = buildPlants(yield* scatterGrass(z0, rand), false);
     if (grass) grass.visible = false; // 가까워지면 ChunkManager가 켠다
@@ -492,7 +496,11 @@ export class ChunkManager {
         chunk.dispose();
         this.chunks.delete(index);
         if (this.building === chunk) this.building = null;
-      } else if (chunk.grass) chunk.grass.visible = Math.abs(index - current) <= GRASS_CHUNKS;
+        continue;
+      }
+      const away = Math.abs(index - current);
+      if (chunk.grass) chunk.grass.visible = away <= GRASS_CHUNKS;
+      if (chunk.rocks) setRocksFar(chunk.rocks, away >= ROCKS_FAR);
     }
   }
 }

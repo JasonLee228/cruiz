@@ -36,7 +36,12 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.8;
 
-  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4, resolveDepthBuffer: false });
+  // R11G11B10은 화소당 4바이트로 HalfFloat의 절반이다. 못 쓰는 기기에서만 HalfFloat로 그린다
+  const small = renderer.extensions.has('EXT_color_buffer_float');
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    type: small ? THREE.UnsignedInt101111Type : THREE.HalfFloatType, format: small ? THREE.RGBFormat : THREE.RGBAFormat,
+    samples: 4, resolveDepthBuffer: false,
+  });
   // 블룸 입력. 번짐이라 절반 해상도로 계산해도 티가 나지 않는다
   const half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.5, 2.0);

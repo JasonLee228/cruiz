@@ -32,6 +32,8 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
         vSplat = splat; vWp = vec3(uv.x, position.y, uv.y); vWn = normal; ${options.lamps ? 'vRoad = road;' : ''}`)}`;
     s.fragmentShader = `varying vec4 vSplat; varying vec3 vWp; varying vec3 vWn; ${options.lamps ? 'varying vec2 vRoad;' : ''}
       uniform sampler2D grassMap, mossMap, gravelMap, sandMap, rockMap, grassN, rockN; uniform float nightAmount;
+      // 화소 하나가 덮는 폭 (m, log2). 비스듬히 볼 때 너무 흐려지지 않게 긴 쪽을 조금 줄여 잡는다
+      float groundLod(vec2 dx, vec2 dy){ float a = dot(dx, dx), b = dot(dy, dy); return 0.5 * log2(max(max(min(a, b), max(a, b) * 0.4), 1e-9)); }
       ${options.lamps ? LAMP_GLSL : ''}\n${s.fragmentShader
       .replace('#include <map_fragment>', `
         vec3 wn = normalize(vWn);
@@ -40,21 +42,21 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
         vec2 side = an.x > an.z ? vWp.zy : vWp.xy;
         float far_ = smoothstep(25.0, 140.0, vViewPosition.z);
         // 섞이지 않는 재료는 읽지 않는다. 화면의 대부분이 땅이라 여기서 아낀 만큼 전체가 빨라진다.
-        // 조건문 안에서는 밉맵 단계를 스스로 정하지 못하므로 변화량을 미리 구해 넘긴다.
-        vec2 px = dFdx(p), py = dFdy(p), sx = dFdx(side), sy = dFdy(side);
+        // 조건문 안에서는 밉맵 단계를 스스로 정하지 못하므로 미리 구해 넘긴다. textureGrad는 내장 그래픽에서 훨씬 느리다.
+        float lp = groundLod(dFdx(p), dFdy(p)), ls = groundLod(dFdx(side), dFdy(side));
         // 큰 얼룩: 같은 무늬가 반복돼 보이지 않게 넓은 범위로 색을 흔든다
         vec3 macro = texture2D(mossMap, p / 80.0).rgb;
         vec3 grass = vec3(0.0), gravel = vec3(0.0), rock = vec3(0.0), sand = vec3(0.0);
         if (vSplat.x > 0.02) {
-          vec3 moss = textureGrad(mossMap, p / 10.0, px / 10.0, py / 10.0).rgb;
+          vec3 moss = textureLod(mossMap, p / 10.0, lp + log2(float(textureSize(mossMap, 0).x) / 10.0)).rgb;
           float k = clamp(macro.g * 2.6 - 0.25 + far_ * 0.35, 0.0, 0.85);
-          grass = mix(textureGrad(grassMap, p / 4.0, px / 4.0, py / 4.0).rgb, moss * 1.25, k);
+          grass = mix(textureLod(grassMap, p / 4.0, lp + log2(float(textureSize(grassMap, 0).x) / 4.0)).rgb, moss * 1.25, k);
           grass = mix(vec3(dot(grass, vec3(0.35, 0.5, 0.15))), grass, 0.72) * (0.72 + macro.r * 0.9);
         }
-        if (vSplat.y > 0.02) gravel = textureGrad(gravelMap, p / 4.0, px / 4.0, py / 4.0).rgb;
+        if (vSplat.y > 0.02) gravel = textureLod(gravelMap, p / 4.0, lp + log2(float(textureSize(gravelMap, 0).x) / 4.0)).rgb;
         bool flat_ = an.y > 0.72;
-        if (vSplat.z > 0.02) rock = flat_ ? textureGrad(rockMap, p / 8.0, px / 8.0, py / 8.0).rgb : textureGrad(rockMap, side / 8.0, sx / 8.0, sy / 8.0).rgb;
-        if (vSplat.w > 0.02) sand = textureGrad(sandMap, p / 5.0, px / 5.0, py / 5.0).rgb;
+        if (vSplat.z > 0.02) rock = flat_ ? textureLod(rockMap, p / 8.0, lp + log2(float(textureSize(rockMap, 0).x) / 8.0)).rgb : textureLod(rockMap, side / 8.0, ls + log2(float(textureSize(rockMap, 0).x) / 8.0)).rgb;
+        if (vSplat.w > 0.02) sand = textureLod(sandMap, p / 5.0, lp + log2(float(textureSize(sandMap, 0).x) / 5.0)).rgb;
         // 사진의 밝고 어두운 부분을 높이처럼 써서 경계를 자연스럽게 흩뜨린다
         vec4 w = vSplat * (0.35 + vec4(grass.g * 2.2, gravel.g * 1.5, rock.g * 1.8, sand.g));
         w = pow(max(w, 0.0), vec4(3.0));
@@ -63,11 +65,11 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
       .replace('#include <normal_fragment_maps>', `
         vec3 bump = vec3(0.0);
         if (far_ < 1.0 && w.z < 0.9) {
-          vec2 gn = textureGrad(grassN, p / 4.0, px / 4.0, py / 4.0).xy * 2.0 - 1.0;
+          vec2 gn = textureLod(grassN, p / 4.0, lp + log2(float(textureSize(grassN, 0).x) / 4.0)).xy * 2.0 - 1.0;
           bump = vec3(gn.x, 0.0, -gn.y) * (1.0 - w.z) * 0.9 * (1.0 - far_);
         }
         if (w.z > 0.05) {
-          vec2 rn = (flat_ ? textureGrad(rockN, p / 8.0, px / 8.0, py / 8.0) : textureGrad(rockN, side / 8.0, sx / 8.0, sy / 8.0)).xy * 2.0 - 1.0;
+          vec2 rn = (flat_ ? textureLod(rockN, p / 8.0, lp + log2(float(textureSize(rockN, 0).x) / 8.0)) : textureLod(rockN, side / 8.0, ls + log2(float(textureSize(rockN, 0).x) / 8.0))).xy * 2.0 - 1.0;
           bump += (flat_ ? vec3(rn.x, 0.0, -rn.y) : an.x > an.z ? vec3(0.0, rn.y, rn.x) : vec3(rn.x, rn.y, 0.0)) * w.z * 1.3;
         }
         normal = normalize((viewMatrix * vec4(wn + bump, 0.0)).xyz);`)

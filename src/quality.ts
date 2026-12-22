@@ -42,9 +42,11 @@ export class Quality {
   /** 창 크기나 화질 단계가 바뀌면 그림 크기를 다시 맞춘다. */
   resize(): void {
     const { ratio, samples, shadow } = SETTINGS[this.level];
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ratio));
+    const dpr = Math.min(window.devicePixelRatio || 1, ratio);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.post.resize(samples);
+    // 화소가 촘촘한 화면은 MSAA 2로도 가장자리가 매끈하다. 내장 그래픽에서는 이 버퍼가 가장 큰 짐이다
+    this.post.resize(dpr >= 1.25 ? Math.min(samples, 2) : samples);
     if (this.sun.shadow.mapSize.x !== shadow) {
       this.sun.shadow.mapSize.set(shadow, shadow);
       this.sun.shadow.map?.dispose();

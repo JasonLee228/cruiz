@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { RAIL_LATERAL, ROAD_HALF_WIDTH, roadDX, roadDY, roadX, roadY } from '../world/path';
 import type { InputState } from '../input';
+import { Gearbox } from './gearbox';
 import { buildCar, getSpec, type CarModel, type CarSpec, type Cockpit } from './models';
 
 const ACCEL = 7;
 const BRAKE = 12;
+/** 가속 키를 누르는 동안 목표 속도가 지금 속도보다 앞서갈 수 있는 폭 (m/s). 키를 떼면 이만큼만 더 빨라진다. */
+const LEAD = 6;
 const STEER_RATE = 0.55;
 /** 매뉴얼: 핸들을 끝까지 돌렸을 때의 회전 곡률 (1/m). 도로의 가장 급한 굽이(약 0.015)의 두 배 정도. */
 const MANUAL_CURVATURE = 0.03;
@@ -31,6 +34,7 @@ export class Car {
   targetSpeed = 22;
   /** 바퀴 조향 (-1..1), 화면 표현용 */
   steer = 0;
+  readonly gearbox = new Gearbox();
   yaw = 0;
   /** 도로 방향에 대한 차의 방향 (rad, +는 왼쪽). 매뉴얼에서만 벌어지고, 다른 모드에서는 0으로 돌아온다. */
   heading = 0;
@@ -85,6 +89,7 @@ export class Car {
     this.halfWidth = spec.width / 2;
     this.length = spec.length;
     this.targetSpeed = Math.min(this.targetSpeed, this.maxSpeed);
+    this.gearbox.setCar(spec.id, this.speed);
     this.setNight(this.night);
     this.place();
   }
@@ -115,7 +120,10 @@ export class Car {
 
   update(dt: number, input: InputState): void {
     // 속도: ↑↓ 로 크루즈 속도를 바꾸고, 차는 그 속도로 부드럽게 맞춘다.
-    if (input.throttle > 0) this.targetSpeed = Math.min(this.maxSpeed, this.targetSpeed + ACCEL * dt);
+    if (input.throttle > 0) {
+      const ahead = Math.min(this.maxSpeed, this.targetSpeed + ACCEL * dt, this.speed + LEAD);
+      this.targetSpeed = Math.max(this.targetSpeed, ahead);
+    }
     if (input.throttle < 0) this.targetSpeed = Math.max(0, this.targetSpeed - BRAKE * dt);
 
     const manual = (this.manual = input.mode === 'manual');
@@ -127,7 +135,10 @@ export class Car {
 
     const offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - 0.8;
     const limit = offRoad ? Math.min(this.targetSpeed, 14) : this.targetSpeed;
-    this.speed = THREE.MathUtils.damp(this.speed, limit, 1.2, dt);
+    // 가속은 지금 단에서 낼 수 있는 만큼만. 변속하는 동안에는 잠깐 힘이 끊긴다.
+    const next = THREE.MathUtils.damp(this.speed, limit, 1.2, dt);
+    this.gearbox.update(dt, this.speed, (limit - this.speed) * 1.2, -roadDY(this.z));
+    this.speed = Math.min(next, this.speed + this.gearbox.maxAccel * dt);
 
     const yaw0 = roadYaw(this.z);
     if (manual) {

@@ -55,6 +55,7 @@ function updateFps(raw: number): void {
 
 const hud = document.getElementById('hud')!;
 const hudSpeed = document.getElementById('hud-speed')!;
+const hudGear = document.getElementById('hud-gear')!;
 const hudDistance = document.getElementById('hud-distance')!;
 const hudMode = document.getElementById('hud-mode')!;
 const startScreen = document.getElementById('start')!;
@@ -220,9 +221,10 @@ function frame(): void {
   syncTheme();
   car.setNight(sky.night);
   rig.update(dt, car, elapsed);
-  sound.update(car.speed, input.state.throttle, sky.night);
+  sound.update(car.speed, car.gearbox.rpm, car.gearbox.load, sky.night);
 
   setText(hudSpeed, Math.round(car.speed * 3.6).toString());
+  setText(hudGear, String(car.gearbox.gear));
   setText(hudDistance, (car.distance / 1000).toFixed(1));
 
   post.setNight(sky.night);

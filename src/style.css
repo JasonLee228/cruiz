@@ -199,6 +199,7 @@ kbd {
   .stat { padding: 8px 10px; }
   #btn-auto, #btn-manual { padding: 0 12px; }
   .stat span { font-size: 20px; }
+  .stat.gear { display: none; } /* 세로 폰에서는 자리가 없다 */
 }
 /* 폰 가로: 높이가 낮아 페달 간격을 줄인다 */
 @media (pointer: coarse) and (max-height: 480px) {

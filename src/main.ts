@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import './world/fog'; // 재질을 만들기 전에 안개 셰이더를 바꿔 둔다
 import { Car } from './car/car';
 import { CameraRig } from './car/camera';
 import { Input } from './input';
-import { ChunkManager, lineMaterial } from './world/chunks';
-import { loadScenery } from './world/assets';
+import { ChunkManager, setNightLights } from './world/chunks';
+import { loadRocks } from './world/rocks';
+import { texturesReady } from './world/textures';
 import { Sky } from './world/sky';
 import { Landmarks } from './world/landmarks';
 import { loadCarId, mountCarPicker } from './ui/carPicker';
@@ -197,8 +199,8 @@ function frame(): void {
   hudDistance.textContent = (car.distance / 1000).toFixed(1);
 
   post.setNight(sky.night);
-  // 차선은 조명을 받지 않는 재질이라, 밤에는 직접 어둡게 해 과하게 번지지 않게 한다
-  lineMaterial.color.setScalar(0.9 * (1 - sky.night * 0.5));
+  setNightLights(sky.night);
+  sky.updateEnvironment(renderer, dt);
   post.render(dt);
   requestAnimationFrame(frame);
 }
@@ -206,5 +208,8 @@ function frame(): void {
 // 테스트·스크린샷용 훅
 (window as unknown as { cruiz: unknown }).cruiz = { car, sky, rig, start, quality, renderer, input, world, sound };
 
-// 자연 에셋(약 300KB)을 먼저 받고 시작한다. 실패해도 기본 모양으로 이어진다.
-loadScenery().finally(() => requestAnimationFrame(frame));
+// 배경 사진과 바위 모델(약 4MB)을 먼저 받고 시작한다. 실패해도 멈추지 않는다.
+void Promise.all([texturesReady, loadRocks()]).then(() => {
+  document.body.classList.add('ready');
+  requestAnimationFrame(frame);
+});

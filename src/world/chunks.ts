@@ -1,543 +1,426 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RAIL_LATERAL, ROAD_HALF_WIDTH, roadDX, roadX, roadY, terrainY, waterY } from './path';
-import { mulberry32 } from './random';
-import { BARK, LEAF, scenery, type Variant } from './assets';
-import { cliffVariants } from './cliffs';
+import { BuildingBuilder, buildingMaterial, ROOF_COLORS, WALL_COLORS } from './buildings';
+import { groundMaterial, LAMP_EVERY, LAMP_LATERAL } from './ground';
+import { cliffAt, inTunnel, lateralOf, RAIL_LATERAL, ROAD_HALF_WIDTH, roadDX, roadX, roadY, terrainY, waterY } from './path';
+import { buildPlants, type Plant, type PlantKind } from './plants';
+import { reflect } from './light';
+import { mulberry32, noise2 } from './random';
+import { roadMaterial } from './road';
+import { buildRocks, CLIFF_SIZE, type RockItem, type RockKind } from './rocks';
+import { waterMaterial } from './water';
 
 const CHUNK_LENGTH = 80;
-const CHUNKS_AHEAD = 7;
-const CHUNKS_BEHIND = 2;
-const TERRAIN_HALF_WIDTH = 220;
-const TERRAIN_COLS = 44;
-const TERRAIN_ROWS = 12;
-const TERRAIN_COLUMN = (TERRAIN_HALF_WIDTH * 2) / TERRAIN_COLS;
+const CHUNKS_AHEAD = 9;
+const CHUNKS_BEHIND = 1;
 const ROAD_STEP = 2;
+const ROWS = CHUNK_LENGTH / ROAD_STEP;
+/** 풀은 이 청크 거리 안에서만 그린다 */
+const GRASS_CHUNKS = 1;
 
-const GRASS = ['#9fdc8a', '#8fd283', '#b3e594'].map((c) => new THREE.Color(c));
-const HILL = new THREE.Color('#6fbf7a');
-const SAND = new THREE.Color('#f2e2b4');
-const CLIFF = new THREE.Color('#e3d3b4');
+// 지형 열 간격: 도로 옆은 촘촘하게, 먼 산은 성기게
+const COLUMNS = [ROAD_HALF_WIDTH, 5.2, 6.4, 8, 10, 11.2, 12.5, 14, 16, 19, 23, 28, 34, 41, 50, 62, 78, 98, 125, 165, 220, 300];
+const LATERALS = [...[...COLUMNS].reverse().map((c) => -c), 0, ...COLUMNS];
 
-const terrainMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-const roadMaterial = new THREE.MeshLambertMaterial({ color: '#7e8197' });
-export const lineMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-const trunkMaterial = new THREE.MeshLambertMaterial({ color: '#7a5235', flatShading: true });
-const leafMaterial = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true, vertexColors: true });
-const railMaterial = new THREE.MeshLambertMaterial({ color: '#dfe3ee', flatShading: true, side: THREE.DoubleSide });
-const postMaterial = new THREE.MeshLambertMaterial({ color: '#aab0c4', flatShading: true });
-const signMaterial = new THREE.MeshLambertMaterial({ color: '#f2c14e', flatShading: true });
-const lampGlowMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffe3a0').multiplyScalar(2.5), fog: false });
-const rockMaterial = new THREE.MeshLambertMaterial({ color: '#c9c2d4', flatShading: true });
-const waterMaterial = new THREE.MeshLambertMaterial({ color: '#4cc3dd', flatShading: true, transparent: true, opacity: 0.92 });
-const wallMaterials = ['#fff1dc', '#ffd9c2', '#d9ecf7', '#fbe3a8'].map((c) => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
-const roofMaterials = ['#ee8b72', '#e57a8a', '#f2a65a'].map((c) => new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
-const whiteMaterial = new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true });
-const redMaterial = new THREE.MeshLambertMaterial({ color: '#e8606a', flatShading: true });
+const terrainMaterial = groundMaterial({ lamps: true });
+const metalMaterial = reflect(new THREE.MeshStandardMaterial({ color: '#9b9d9c', metalness: 0.4, roughness: 0.55, envMapIntensity: 0.65, side: THREE.DoubleSide }));
+const lampGlowMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const villageMaterial = buildingMaterial();
+const boatMaterial = reflect(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, side: THREE.DoubleSide, envMapIntensity: 0.6 }));
+const signMaterial = new THREE.MeshLambertMaterial({ map: signTexture() });
 
-const trunkGeometry = new THREE.CylinderGeometry(0.25, 0.35, 1.6, 5).translate(0, 0.8, 0);
-/**
- * 잎 덩어리 여러 개를 합친 나무 모양. 아래쪽은 어둡고 위쪽은 밝게 정점 색을 줘서
- * 한 가지 색만 입혀도 입체감이 생긴다 (인스턴스 색과 곱해진다).
- */
-function foliage(parts: THREE.BufferGeometry[], bottom: number, top: number): THREE.BufferGeometry {
-  const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-  parts.forEach((g) => g.dispose());
-  const pos = merged.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i += 3) {
-    // 면 하나에 한 밝기 → 로우폴리 질감 유지
-    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    const t = THREE.MathUtils.clamp((y - bottom) / (top - bottom), 0, 1);
-    const shade = 0.72 + t * 0.38 + (((i * 7919) % 13) / 13 - 0.5) * 0.06;
-    for (let k = 0; k < 3; k++) colors.set([shade, shade, shade], (i + k) * 3);
-  }
-  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  merged.computeVertexNormals();
-  return merged;
+/** 굽은 길 표지판 (노란 마름모에 휘어진 화살표) */
+function signTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1c1a16';
+  g.fillRect(0, 0, 256, 256);
+  g.fillStyle = '#f0b51d';
+  g.fillRect(9, 9, 238, 238);
+  g.translate(128, 128);
+  g.rotate(-Math.PI / 4);
+  g.strokeStyle = g.fillStyle = '#1c1a16';
+  g.lineWidth = 24;
+  g.beginPath();
+  g.moveTo(-26, 92);
+  g.quadraticCurveTo(-30, 10, 24, -34);
+  g.stroke();
+  g.beginPath();
+  g.moveTo(62, -66); g.lineTo(46, -4); g.lineTo(0, -50);
+  g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }
-// 큰 잎 덩어리만 세분하고 작은 것은 거칠게 두어 삼각형 수를 아낀다
-const blob = (r: number, x: number, y: number, z: number, sy = 1, detail = 0) =>
-  new THREE.IcosahedronGeometry(r, detail).scale(1, sy, 1).translate(x, y, z);
-// 소나무: 원뿔 세 단을 겹친다
-const pineGeometry = foliage([
-  new THREE.ConeGeometry(1.8, 2.6, 7).translate(0, 2.4, 0),
-  new THREE.ConeGeometry(1.45, 2.3, 7).rotateY(0.4).translate(0, 3.5, 0),
-  new THREE.ConeGeometry(1.0, 2.0, 7).rotateY(0.9).translate(0, 4.6, 0),
-], 1.2, 5.6);
-// 활엽수: 크기가 다른 잎 덩어리 네 개
-const roundTreeGeometry = foliage([
-  blob(1.6, 0, 3.0, 0, 0.9, 1),
-  blob(1.15, 0.95, 3.6, 0.3),
-  blob(1.1, -0.85, 3.5, -0.35),
-  blob(1.0, 0.1, 4.3, -0.2),
-], 1.6, 5.2);
-const bushGeometry = foliage([
-  blob(0.85, 0, 0.55, 0, 0.75),
-  blob(0.6, 0.7, 0.45, 0.2, 0.75),
-  blob(0.55, -0.65, 0.4, -0.15, 0.75),
-], 0, 1.2);
-const postGeometry = new THREE.BoxGeometry(0.16, 0.9, 0.16).translate(0, 0.45, 0);
-const signGeometry = new THREE.BoxGeometry(1.3, 1.3, 0.12).rotateZ(Math.PI / 4).translate(0, 2.6, 0);
-const signPoleGeometry = new THREE.CylinderGeometry(0.06, 0.06, 2, 5).translate(0, 1, 0);
-const lampPoleGeometry = new THREE.CylinderGeometry(0.07, 0.1, 5.4, 5).translate(0, 2.7, 0);
-const lampGlowGeometry = new THREE.IcosahedronGeometry(0.3, 0).translate(0, 5.5, 0);
-const rockGeometry = new THREE.DodecahedronGeometry(1, 0);
 
-const BARK_COLOR = new THREE.Color('#8a6246');
-const STONE_COLOR = new THREE.Color('#c9c2d4');
-// 에셋 높이를 월드 높이로 맞춘다 (기존 나무 한 그루 크기 기준)
-const ASSET_HEIGHT = { pine: 5.6, round: 4.8, bush: 1.2 } as const;
-const ASSET_ROCK_SCALE = 3.2;
-// 절벽 바위와 도로 가장자리 사이 최소 간격(가드레일·가로등 자리), 땅에 묻는 깊이
-const CLIFF_MARGIN = 3;
-const CLIFF_SINK = 1;
-// 도로에서 이보다 먼 에셋은 그림자를 끄고 가벼운 모델(LIGHT_TRIS 이하)만 쓴다
-const FAR_LATERAL = 35;
-const LIGHT_TRIS = 80;
-const assetMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-
-const PINE_COLORS = ['#4fae78', '#5cbd82', '#3f9a6c'].map((c) => new THREE.Color(c));
-const LEAF_COLORS = ['#7ad183', '#66c47a', '#92dc86', '#52b872', '#f4c26b', '#f2a07b'].map((c) => new THREE.Color(c));
+/** 밤 정도에 따라 가로등과 창문 불빛을 켠다. */
+export function setNightLights(night: number): void {
+  lampGlowMaterial.color.setRGB(0.55 + night * 2.6, 0.55 + night * 1.85, 0.55 + night * 1.0);
+  villageMaterial.emissiveIntensity = Math.max(0, night - 0.1) * 1.3;
+}
 
 /** 도로 중심에서 lateral 만큼 옆으로 떨어진 지점 (도로 진행 방향에 수직) */
 function roadPoint(z: number, lateral: number, lift: number, out: THREE.Vector3): THREE.Vector3 {
   const dx = roadDX(z);
   const len = Math.hypot(dx, 1);
   // 진행 방향 (-dx, -1)/len 의 오른쪽 수직 벡터는 (1, -dx)/len
-  const nx = 1 / len;
-  const nz = -dx / len;
-  const cx = roadX(z);
-  return out.set(cx + nx * lateral, roadY(z) + lift, z + nz * lateral);
+  return out.set(roadX(z) + lateral / len, roadY(z) + lift, z - (dx / len) * lateral);
 }
 
-/** 도로를 따라가는 띠 모양 메쉬. dash가 있으면 점선. */
-function ribbon(z0: number, z1: number, left: number, right: number, lift: number, dash?: [number, number]): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const d = new THREE.Vector3();
-  for (let z = z0; z > z1; z -= ROAD_STEP) {
-    const zn = Math.max(z - ROAD_STEP, z1);
-    if (dash) {
-      const phase = ((-z % (dash[0] + dash[1])) + (dash[0] + dash[1])) % (dash[0] + dash[1]);
-      if (phase >= dash[0]) continue;
-    }
-    roadPoint(z, left, lift, a);
-    roadPoint(z, right, lift, b);
-    roadPoint(zn, left, lift, c);
-    roadPoint(zn, right, lift, d);
-    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    positions.push(b.x, b.y, b.z, d.x, d.y, d.z, c.x, c.y, c.z);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-/** 도로를 따라가는 세로 띠(가드레일 면) */
-function wall(z0: number, z1: number, lateral: number, lo: number, hi: number): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const d = new THREE.Vector3();
-  for (let z = z0; z > z1; z -= ROAD_STEP) {
-    const zn = Math.max(z - ROAD_STEP, z1);
-    roadPoint(z, lateral, lo, a);
-    roadPoint(z, lateral, hi, b);
-    roadPoint(zn, lateral, lo, c);
-    roadPoint(zn, lateral, hi, d);
-    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    positions.push(b.x, b.y, b.z, d.x, d.y, d.z, c.x, c.y, c.z);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-function buildTerrain(z0: number, rand: () => number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(TERRAIN_HALF_WIDTH * 2, CHUNK_LENGTH, TERRAIN_COLS, TERRAIN_ROWS);
-  g.rotateX(-Math.PI / 2);
-  const pos = g.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const lz = pos.getZ(i); // -L/2..L/2
-    const z = z0 - CHUNK_LENGTH / 2 + lz;
-    const center = roadX(z);
-    // 열 간격의 일부만큼 흔들어 로우폴리 느낌을 낸다 (가장자리 정점은 이음매 때문에 고정)
-    const isEdgeRow = Math.abs(Math.abs(lz) - CHUNK_LENGTH / 2) < 0.01;
-    const jitter = isEdgeRow ? 0 : (rand() - 0.5) * 3;
-    const x = center + pos.getX(i) + jitter;
-    // 도로를 덮는 삼각형의 꼭짓점(가운데 열과 양옆 한 열)은 도로보다 살짝 낮춘다.
-    // 그러지 않으면 바다 쪽 곶이 솟는 곳에서 지형 면이 도로 위로 튀어나와 차선을 가린다.
-    let y = terrainY(x, z);
-    if (Math.abs(pos.getX(i)) <= TERRAIN_COLUMN * 1.2) y = Math.min(y, roadY(z) - 0.15);
-    pos.setXYZ(i, x, y, z);
-  }
-  const flat = g.toNonIndexed();
-  g.dispose();
-  flat.computeVertexNormals();
-
-  const p = flat.attributes.position as THREE.BufferAttribute;
-  const colors = new Float32Array(p.count * 3);
-  const color = new THREE.Color();
-  for (let i = 0; i < p.count; i += 3) {
-    // 삼각형 하나에 한 색 → 면마다 색이 다른 로우폴리 질감
-    const cx = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3;
-    const cy = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
-    const cz = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3;
-    const d = Math.abs(cx - roadX(cz));
-    const rise = cy - roadY(cz);
-    if (d < ROAD_HALF_WIDTH + 3.5) color.copy(SAND);
-    else if (cy < waterY(cz) + 1.3) color.copy(SAND);
-    else if (cx > roadX(cz) && rise < -1.5) color.copy(CLIFF).lerp(SAND, 0.4);
-    else {
-      color.copy(GRASS[Math.floor(rand() * GRASS.length)]);
-      color.lerp(HILL, Math.min(Math.max(rise / 20, 0), 1));
-      // 같은 풀밭도 면마다 조금씩 밝기를 달리해 포근한 질감을 낸다
-      color.offsetHSL(0, 0, (rand() - 0.5) * 0.04);
-    }
-    for (let k = 0; k < 3; k++) color.toArray(colors, (i + k) * 3);
-  }
-  flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return flat;
-}
-
-function buildScenery(group: THREE.Group, z0: number, index: number, rand: () => number): void {
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const s = new THREE.Vector3();
+/** 도로를 따라 단면 [옆, 높이][] 을 밀어낸다 (도로 면, 가드레일). uv = (옆으로, 청크 안에서 앞으로) */
+function sweep(z0: number, profile: [number, number][], step = ROAD_STEP): THREE.BufferGeometry {
+  const rows = CHUNK_LENGTH / step;
+  const n = profile.length;
+  const pos: number[] = [], uv: number[] = [], index: number[] = [];
   const p = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-
-  type Kind = SceneryItem['kind'];
-  type Item = SceneryItem;
-  const items: Item[] = [];
-  const add = (z: number, x: number, scale: number, kind: Kind) => {
-    const y = terrainY(x, z);
-    if (y < waterY(z) + 1) return; // 물 속에는 심지 않는다
-    items.push({ x, y, z, scale, rot: rand() * Math.PI * 2, kind });
-  };
-  for (let i = 0; i < 80; i++) {
-    const z = z0 - rand() * CHUNK_LENGTH;
-    const side = rand() < 0.85 ? -1 : 1; // 왼쪽 숲이 더 빽빽, 오른쪽은 바다가 보이도록 듬성듬성
-    const offset = ROAD_HALF_WIDTH + (side < 0 ? 6 : 14) + Math.pow(rand(), 1.5) * 140;
-    const r = rand();
-    add(z, roadX(z) + side * offset, 0.8 + rand() * 1.0, r < 0.4 ? 'pine' : 'round');
-  }
-  for (let i = 0; i < 26; i++) {
-    const z = z0 - rand() * CHUNK_LENGTH;
-    const side = rand() < 0.5 ? -1 : 1;
-    add(z, roadX(z) + side * (ROAD_HALF_WIDTH + (side < 0 ? 4 : 8) + rand() * 10), 0.7 + rand() * 0.9, 'bush');
-  }
-  // 왼쪽 길가 절벽: 청크 절반 정도에 큰 바위 몇 개가 이어진 벽으로 나온다
-  if (rand() < 0.55) {
-    const count = 3 + Math.floor(rand() * 4);
-    let z = z0 - 4 - rand() * 24;
-    for (let i = 0; i < count && z > z0 - CHUNK_LENGTH; i++) {
-      const variant = Math.floor(rand() * cliffVariants.length);
-      const scale = 3.5 + rand() * 3;
-      const r = cliffVariants[variant].radius! * scale;
-      // 바위가 걸치는 z 구간 전체에서 도로 왼쪽 가장자리를 재어, 커브에서도 도로·가드레일·가로등을 침범하지 않게 한다
-      let edge = Infinity;
-      for (let k = -2; k <= 2; k++) edge = Math.min(edge, roadX(z + (k / 2) * r) - ROAD_HALF_WIDTH);
-      const x = edge - CLIFF_MARGIN - r;
-      // 도로 쪽 바닥이 뜨지 않게 지형과 도로 중 낮은 쪽에 앉힌다
-      const y = Math.min(terrainY(x, z), roadY(z));
-      // 긴 축이 도로 방향을 따르도록 돌리고(앞뒤는 무작위), 약간만 비튼다
-      const rot = Math.atan(roadDX(z)) + (rand() < 0.5 ? 0 : Math.PI) + (rand() - 0.5) * 0.4;
-      if (y >= waterY(z) + 1) items.push({ x, y, z, scale, rot, kind: 'cliff', variant });
-      z -= r * (1.1 + rand() * 0.4);
+  for (let r = 0; r <= rows; r++) {
+    const s = r * step;
+    for (const [lat, lift] of profile) {
+      roadPoint(z0 - s, lat, lift, p);
+      pos.push(p.x, p.y, p.z);
+      uv.push(lat, s);
+    }
+    if (r) for (let k = 0; k < n - 1; k++) {
+      const b = r * n + k, a = b - n;
+      index.push(a, a + 1, b, a + 1, b + 1, b);
     }
   }
-  for (let i = 0; i < 6; i++) {
-    const z = z0 - rand() * CHUNK_LENGTH;
-    add(z, roadX(z) + (rand() < 0.5 ? -1 : 1) * (ROAD_HALF_WIDTH + 6 + rand() * 30), 1 + rand(), 'rock');
-  }
-
-  const by = (k: Kind) => items.filter((it) => it.kind === k);
-  const place = (mesh: THREE.InstancedMesh, list: Item[], palette?: THREE.Color[], extraScale = 1, sink = 0) => {
-    list.forEach((it, i) => {
-      q.setFromAxisAngle(up, it.rot);
-      s.setScalar(it.scale * extraScale);
-      p.set(it.x, it.y - sink, it.z);
-      m.compose(p, q, s);
-      mesh.setMatrixAt(i, m);
-      if (palette) mesh.setColorAt(i, palette[Math.floor(rand() * palette.length)]);
-    });
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  };
-  const cliffs = by('cliff');
-  if (cliffs.length) {
-    const cliffMesh = mergeVariants(cliffs.map((it) => ({ it, v: cliffVariants[it.variant ?? 0] })), rand);
-    cliffMesh.name = 'cliffs';
-    cliffMesh.castShadow = true;
-    cliffMesh.receiveShadow = true;
-    group.add(cliffMesh);
-  }
-
-  if (scenery) {
-    // 한 청크의 나무·바위·덤불을 길가(그림자 있음)와 먼 곳(그림자 없음, 가벼운 모델) 두 메쉬로 합친다
-    const far = (it: SceneryItem) => Math.abs(it.x - roadX(it.z)) > FAR_LATERAL;
-    const rest = items.filter((it) => it.kind !== 'cliff');
-    const near = mergeScenery(rest.filter((it) => !far(it)), rand, false);
-    near.castShadow = true;
-    near.receiveShadow = true;
-    const distant = mergeScenery(rest.filter(far), rand, true);
-    distant.receiveShadow = true;
-    group.add(near, distant);
-  } else {
-    // 에셋을 못 받았을 때 쓰는 코드 생성 모양
-    const trees = items.filter((it) => it.kind === 'pine' || it.kind === 'round');
-    const pines = by('pine');
-    const rounds = by('round');
-    const bushes = by('bush');
-    const rocks = by('rock');
-    place(new THREE.InstancedMesh(trunkGeometry, trunkMaterial, trees.length), trees);
-    place(new THREE.InstancedMesh(pineGeometry, leafMaterial, pines.length), pines, PINE_COLORS);
-    place(new THREE.InstancedMesh(roundTreeGeometry, leafMaterial, rounds.length), rounds, LEAF_COLORS);
-    place(new THREE.InstancedMesh(bushGeometry, leafMaterial, bushes.length), bushes, LEAF_COLORS);
-    place(new THREE.InstancedMesh(rockGeometry, rockMaterial, rocks.length), rocks, undefined, 1.3, 0.3);
-  }
-
-  buildWater(group, z0);
-  if (index % 5 === 2) buildVillage(group, z0, rand);
-  buildBoats(group, z0, rand);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
 }
 
-type SceneryItem = {
-  x: number; y: number; z: number; scale: number; rot: number;
-  kind: 'pine' | 'round' | 'rock' | 'bush' | 'cliff';
-  /** 절벽처럼 배치할 때 모양을 미리 고른 경우 */
-  variant?: number;
+function buildTerrain(z0: number): THREE.BufferGeometry {
+  const cols = LATERALS.length;
+  const count = cols * (ROWS + 1);
+  const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+  const splat = new Float32Array(count * 4), road = new Float32Array(count * 2);
+  const index: number[] = [];
+  const n = new THREE.Vector3();
+  for (let r = 0; r <= ROWS; r++) {
+    const s = r * ROAD_STEP;
+    const zc = z0 - s;
+    const len = Math.hypot(roadDX(zc), 1);
+    const cx = roadX(zc);
+    const water = waterY(zc);
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const lat = LATERALS[c];
+      const x = cx + lat * len, z = zc;
+      const y = terrainY(x, z);
+      const e = Math.min(1 + Math.abs(lat) * 0.04, 5);
+      n.set(terrainY(x - e, z) - terrainY(x + e, z), 2 * e, terrainY(x, z - e) - terrainY(x, z + e)).normalize();
+      pos.set([x, Math.abs(lat) < 1 ? y - 0.1 : y, z], i * 3);
+      nor.set([n.x, n.y, n.z], i * 3);
+      uv.set([x, z - z0], i * 2);
+      road.set([lat, s], i * 2);
+      const d = Math.abs(lat);
+      const gravel = 1 - THREE.MathUtils.smoothstep(d, 5.4, 7.6);
+      const rock = THREE.MathUtils.smoothstep(1 - n.y, 0.16, 0.34) * (1 - gravel);
+      const beach = lat > 0 ? 1 - THREE.MathUtils.smoothstep(y - water, 1.2, 3.2) : 0;
+      const grass = Math.max(0, 1 - gravel - rock) * (1 - beach);
+      splat.set([grass, gravel, rock * (1 - beach * 0.6), beach], i * 4);
+      if (r && c) {
+        const a = i - cols - 1, b = i - cols, cc = i - 1;
+        index.push(a, b, cc, b, i, cc);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('splat', new THREE.BufferAttribute(splat, 4));
+  g.setAttribute('road', new THREE.BufferAttribute(road, 2));
+  g.setIndex(index);
+  return g;
+}
+
+/** 오른쪽 바다. 도로를 따라 수면 높이가 오르내린다. depth는 물가 색과 거품에 쓴다. */
+function buildWater(z0: number): THREE.Mesh {
+  const cols = [9, 14, 18, 22, 26, 30, 34, 38, 43, 50, 60, 75, 100, 150, 260, 500, 900];
+  const rows = 20;
+  const pos: number[] = [], uv: number[] = [], depth: number[] = [], index: number[] = [];
+  for (let r = 0; r <= rows; r++) {
+    const z = z0 - (r / rows) * CHUNK_LENGTH;
+    const len = Math.hypot(roadDX(z), 1), cx = roadX(z), y = waterY(z);
+    cols.forEach((c, k) => {
+      const x = cx + c * len;
+      pos.push(x, y, z);
+      uv.push(x, z - z0);
+      depth.push(y - terrainY(x, z));
+      if (r && k) {
+        const i = r * cols.length + k, w = cols.length;
+        index.push(i - w - 1, i - w, i - 1, i - w, i, i - 1);
+      }
+    });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1));
+  g.setIndex(index);
+  g.computeBoundingSphere();
+  return new THREE.Mesh(g, waterMaterial);
+}
+
+const tint = (rand: () => number, amount: number): [number, number, number] => {
+  const k = 1 + (rand() - 0.5) * amount;
+  const warm = (rand() - 0.5) * amount * 0.5;
+  return [k + warm, k, k - warm * 0.6];
 };
 
-/** 에셋을 청크 단위 정적 메쉬 하나로 합친다. 색은 정점에 구워 넣는다. */
-function mergeScenery(items: SceneryItem[], rand: () => number, light: boolean): THREE.Mesh {
-  const set = scenery!;
-  // 먼 곳은 안개에 묻혀 디테일이 안 보이니 삼각형이 적은 모델만 쓴다
-  const pool = (list: Variant[]) => (light ? list.filter((v) => v.tris <= LIGHT_TRIS) : list);
-  const pools = { pine: pool(set.pines), round: pool(set.roundTrees), bush: pool(set.bushes), rock: pool(set.rocks) };
-  const chosen = items.map((it) => {
-    const list: Variant[] = pools[it.kind as keyof typeof pools];
-    return { it, v: list[Math.floor(rand() * list.length)] };
-  });
-  return mergeVariants(chosen, rand);
+/** 나무와 덤불. 넓은 얼룩(noise)에 따라 침엽수 숲과 활엽수 숲이 갈린다. */
+function scatterTrees(z0: number, rand: () => number): Plant[] {
+  const list: Plant[] = [];
+  const add = (kind: PlantKind, x: number, z: number, height: number, sink = 0.15) => {
+    const y = terrainY(x, z);
+    if (y < waterY(z) + 1.6) return;
+    list.push({ kind, x, y: y - sink, z, height, rot: rand() * Math.PI * 2, tint: tint(rand, 0.35) });
+  };
+  for (let i = 0; i < 140; i++) {
+    const z = z0 - rand() * CHUNK_LENGTH;
+    const left = rand() < 0.8;
+    const d = left ? 10.5 + Math.pow(rand(), 1.4) * 170 : 11 + rand() * 75;
+    if (inTunnel(z, 6) && d < 20) continue;
+    // 절벽 앞면에는 나무가 서지 못한다
+    if (left && cliffAt(z) > 0.2 && d < 17) continue;
+    const x = roadX(z) + (left ? -d : d) * Math.hypot(roadDX(z), 1);
+    const fir = noise2(x / 70 + 200, z / 70) > (left ? 0.5 : 0.75);
+    if (!left && noise2(x / 40, z / 40 + 90) < 0.42) continue;
+    const r = rand();
+    if (fir) add(r < 0.45 ? 'firA' : r < 0.75 ? 'firB' : 'firC', x, z, r < 0.45 ? 13 + rand() * 7 : r < 0.75 ? 10 + rand() * 5 : 6 + rand() * 4);
+    else add(r < 0.4 ? 'oak' : r < 0.75 ? 'wide' : 'round', x, z, r < 0.4 ? 6 + rand() * 3.5 : r < 0.75 ? 8 + rand() * 5 : 6.5 + rand() * 3);
+  }
+  for (let i = 0; i < 70; i++) {
+    const z = z0 - rand() * CHUNK_LENGTH;
+    const left = rand() < 0.55;
+    const d = (left ? 7.6 : 8.2) + Math.pow(rand(), 1.6) * 30;
+    if (inTunnel(z, 4)) continue;
+    const x = roadX(z) + (left ? -d : d) * Math.hypot(roadDX(z), 1);
+    const r = rand();
+    add(r < 0.5 ? 'bushA' : r < 0.85 ? 'bushB' : 'bushC', x, z, r < 0.5 ? 1.1 + rand() * 1.1 : r < 0.85 ? 0.9 + rand() * 1.1 : 0.5 + rand() * 0.4, 0.06);
+  }
+  return list;
 }
 
-/** 고른 모델들을 위치·회전·크기를 적용해 메쉬 하나로 합친다. 색은 정점에 구워 넣는다. */
-function mergeVariants(chosen: { it: SceneryItem; v: Variant }[], rand: () => number): THREE.Mesh {
-  let verts = 0;
-  let idx = 0;
-  for (const { v } of chosen) { verts += v.part.length; idx += v.index.length; }
-  const position = new Float32Array(verts * 3);
-  const normal = new Float32Array(verts * 3);
-  const color = new Float32Array(verts * 3);
-  const index = new Uint32Array(idx);
-  const tint = new THREE.Color();
-  let vo = 0;
-  let io = 0;
-  for (const { it, v } of chosen) {
-    const k = it.kind === 'cliff' ? it.scale
-      : it.kind === 'rock' ? ASSET_ROCK_SCALE * it.scale
-      : (ASSET_HEIGHT[it.kind as 'pine' | 'round' | 'bush'] * it.scale) / v.height;
-    const c = Math.cos(it.rot);
-    const sn = Math.sin(it.rot);
-    const sink = it.kind === 'cliff' ? CLIFF_SINK : it.kind === 'rock' ? 0.25 : 0;
-    const palette = it.kind === 'pine' ? PINE_COLORS : LEAF_COLORS;
-    // 단풍색(팔레트 뒤쪽 둘)은 가끔만 섞어 숲이 초록 위주로 보이게 한다
-    const leaf = palette[Math.floor(rand() * (rand() < 0.2 ? palette.length : Math.min(palette.length, 4)))];
-    const stoneShade = 0.88 + rand() * 0.2;
-    for (let i = 0; i < v.part.length; i++) {
-      const px = v.position[i * 3], py = v.position[i * 3 + 1], pz = v.position[i * 3 + 2];
-      const o = (vo + i) * 3;
-      position[o] = it.x + (c * px + sn * pz) * k;
-      position[o + 1] = it.y - sink + py * k;
-      position[o + 2] = it.z + (-sn * px + c * pz) * k;
-      const nx = v.normal[i * 3], nz = v.normal[i * 3 + 2];
-      normal[o] = c * nx + sn * nz;
-      normal[o + 1] = v.normal[i * 3 + 1];
-      normal[o + 2] = -sn * nx + c * nz;
-      const part = v.part[i];
-      if (v.color) tint.fromArray(v.color, i * 3).multiplyScalar(stoneShade);
-      else if (part === LEAF) {
-        // 아래는 어둡고 위는 밝게: 기존 잎 덩어리와 같은 입체감
-        const t = Math.min(Math.max(py / v.height, 0), 1);
-        tint.copy(leaf).multiplyScalar(0.72 + t * 0.38);
-      } else if (part === BARK) tint.copy(BARK_COLOR);
-      else tint.copy(STONE_COLOR).multiplyScalar(stoneShade);
-      color[o] = tint.r;
-      color[o + 1] = tint.g;
-      color[o + 2] = tint.b;
+/** 길가 풀. 가까운 청크에서만 보인다. */
+function scatterGrass(z0: number, rand: () => number): Plant[] {
+  const list: Plant[] = [];
+  for (let i = 0; i < 1500; i++) {
+    const z = z0 - rand() * CHUNK_LENGTH;
+    const side = rand() < 0.5 ? -1 : 1;
+    const d = 5.5 + Math.pow(rand(), 1.7) * 17;
+    if (inTunnel(z, 2)) continue;
+    // 도로 가까이는 듬성듬성
+    if (d < 7.5 && rand() < 0.6) continue;
+    const x = roadX(z) + side * d * Math.hypot(roadDX(z), 1);
+    const y = terrainY(x, z);
+    if (y < waterY(z) + 3) continue;
+    const dry = noise2(x / 12 + 60, z / 12);
+    const k = 0.8 + rand() * 0.45;
+    list.push({ kind: 'grass', x, y: y - 0.05, z, height: 0.3 + rand() * 0.3 + dry * 0.25, rot: rand() * 8, tint: [k * (0.95 + dry * 0.75), k * (1.1 + dry * 0.15), k * 0.9] });
+  }
+  return list;
+}
+
+/** 왼쪽 길가 절벽과 흩어진 바위 */
+function scatterRocks(z0: number, rand: () => number): RockItem[] {
+  const items: RockItem[] = [];
+  const kinds = ['cliffWide', 'cliffTall', 'cliffRound'] as const;
+  let s = rand() * 3;
+  while (s < CHUNK_LENGTH) {
+    const kind = kinds[rand() < 0.5 ? 0 : rand() < 0.7 ? 1 : 2];
+    const scale = (kind === 'cliffWide' ? 1.05 : kind === 'cliffTall' ? 0.95 : 1.5) * (0.92 + rand() * 0.25);
+    const half = (CLIFF_SIZE[kind].width * scale) / 2;
+    const z = z0 - s - half * 0.8;
+    const amount = cliffAt(z);
+    if (amount < 0.35) { s += 6; continue; }
+    // 굽은 길 안쪽에서도 바위 앞면이 가드레일을 넘지 않도록, 걸치는 구간 전체에서 도로와의 거리를 잰다
+    const dx = roadDX(z), len = Math.hypot(dx, 1);
+    const front = CLIFF_SIZE[kind].front * scale;
+    let need = 0;
+    for (let k = -1; k <= 1; k += 0.5) {
+      const zz = z + (k * half) / len, xx = roadX(z) + (k * half * dx) / len;
+      need = Math.max(need, lateralOf(xx, zz));
     }
-    for (let i = 0; i < v.index.length; i++) index[io + i] = v.index[i] + vo;
-    vo += v.part.length;
-    io += v.index.length;
+    const lat = -(8.1 + front + need + rand() * 0.8);
+    const x = roadX(z) + lat / len, zz = z - (dx / len) * lat;
+    items.push({
+      kind, x, z: zz, y: roadY(z) - 1.2, scale, stretch: 0.85 + rand() * 0.35 + amount * 0.15,
+      rot: Math.atan2(1, -dx) + (rand() - 0.5) * 0.14, shade: 0.88 + rand() * 0.24, flip: rand() < 0.5,
+    });
+    s += half * 2 * (0.72 + rand() * 0.12);
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(color, 3));
-  g.setIndex(new THREE.BufferAttribute(index, 1));
-  g.computeBoundingSphere();
-  return new THREE.Mesh(g, assetMaterial);
+  const boulders: RockKind[] = ['boulderA', 'boulderB'];
+  for (let i = 0; i < 16; i++) {
+    const z = z0 - rand() * CHUNK_LENGTH;
+    const sea = rand() < 0.65;
+    const d = sea ? 17 + rand() * 24 : 9 + rand() * 45;
+    if (inTunnel(z, 8)) continue;
+    const x = roadX(z) + (sea ? d : -d) * Math.hypot(roadDX(z), 1);
+    const y = terrainY(x, z);
+    if (y < waterY(z) - 2.5) continue;
+    const scale = 0.5 + Math.pow(rand(), 2) * (sea ? 2.2 : 1.3);
+    items.push({ kind: boulders[Math.floor(rand() * 2)], x, y: y - 0.35 * scale, z, scale, rot: rand() * 6.3, shade: 0.8 + rand() * 0.4, flip: rand() < 0.5 });
+  }
+  return items;
 }
 
-/** 오른쪽 바다. 도로를 따라 수면 높이가 오르내린다. */
-function buildWater(group: THREE.Group, z0: number): void {
-  const rows = 8;
-  const positions: number[] = [];
-  const pt = (z: number, x: number) => [x, waterY(z), z];
-  for (let r = 0; r < rows; r++) {
-    const za = z0 - (r / rows) * CHUNK_LENGTH;
-    const zb = z0 - ((r + 1) / rows) * CHUNK_LENGTH;
-    const xa0 = roadX(za) + 8, xa1 = roadX(za) + 700;
-    const xb0 = roadX(zb) + 8, xb1 = roadX(zb) + 700;
-    positions.push(...pt(za, xa0), ...pt(za, xa1), ...pt(zb, xb0));
-    positions.push(...pt(za, xa1), ...pt(zb, xb1), ...pt(zb, xb0));
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.computeVertexNormals();
-  const mesh = new THREE.Mesh(g, waterMaterial);
-  mesh.receiveShadow = true;
-  group.add(mesh);
-}
-
-function buildVillage(group: THREE.Group, z0: number, rand: () => number): void {
-  const bodyGeo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  const roofGeo = new THREE.ConeGeometry(0.85, 0.7, 4).rotateY(Math.PI / 4).translate(0, 1.35, 0);
+function buildVillage(z0: number, rand: () => number): THREE.Mesh | null {
+  const b = new BuildingBuilder();
   for (let i = 0; i < 9; i++) {
     const z = z0 - 8 - rand() * (CHUNK_LENGTH - 16);
-    const x = roadX(z) + (rand() < 0.5 ? 1 : -1) * (ROAD_HALF_WIDTH + 20 + rand() * 30);
-    const y = terrainY(x, z);
-    if (y < waterY(z) + 1.2) continue;
-    const w = 3 + rand() * 2.5;
-    const h = 2.4 + rand() * 1.6;
-    const house = new THREE.Group();
-    const body = new THREE.Mesh(bodyGeo, wallMaterials[Math.floor(rand() * wallMaterials.length)]);
-    body.scale.set(w, h, w * (0.8 + rand() * 0.5));
-    const roof = new THREE.Mesh(roofGeo, roofMaterials[Math.floor(rand() * roofMaterials.length)]);
-    roof.scale.set(w * 1.35, h * 0.55, w * 1.2);
-    roof.position.y = h - 1.35 + 1.35 * (h * 0.55) - 0.7;
-    house.add(body, roof);
-    house.position.set(x, y, z);
-    house.rotation.y = rand() * Math.PI;
-        group.add(house);
+    if (inTunnel(z, 25) || cliffAt(z) > 0.1) continue;
+    const x = roadX(z) - (ROAD_HALF_WIDTH + 17 + rand() * 34) * Math.hypot(roadDX(z), 1);
+    const rot = Math.atan2(1, -roadDX(z)) + (rand() - 0.5) * 0.5;
+    b.house(x, terrainY(x, z) + 0.5, z, 1, rot, WALL_COLORS[Math.floor(rand() * WALL_COLORS.length)], ROOF_COLORS[Math.floor(rand() * ROOF_COLORS.length)], rand);
   }
+  return b.build(villageMaterial);
 }
 
-function buildBoats(group: THREE.Group, z0: number, rand: () => number): void {
-  const hullGeo = new THREE.BoxGeometry(1.4, 0.5, 4);
-  const sailGeo = new THREE.ConeGeometry(1.4, 5, 3).translate(0, 2.8, 0);
-  const n = 2 + Math.floor(rand() * 3);
-  for (let i = 0; i < n; i++) {
+/** 요트 한 척: 뾰족한 선체와 부푼 돛 두 장 */
+const yacht = ((): THREE.BufferGeometry => {
+  const pos: number[] = [], col: number[] = [], index: number[] = [];
+  const grid = (nu: number, nv: number, f: (u: number, v: number) => number[], color: (v: number) => number[]) => {
+    const o = pos.length / 3;
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+      pos.push(...f(i / nu, j / nv));
+      col.push(...color(j / nv));
+      if (i && j) { const k = o + i * (nv + 1) + j; index.push(k - nv - 2, k - nv - 1, k - 1, k - nv - 1, k, k - 1); }
+    }
+  };
+  // 선체: 길이 방향 u, 둘레 v (한쪽 뱃전 → 용골 → 반대쪽 뱃전)
+  grid(14, 10, (u, v) => {
+    const beam = 1.05 * Math.sqrt(Math.max(0, 1 - Math.pow(u, 2.6))) * (0.75 + 0.25 * Math.min(1, u * 4));
+    const a = (v - 0.5) * Math.PI;
+    return [Math.sin(a) * beam, 0.75 + u * u * 0.35 - Math.cos(a) * (0.95 - u * 0.4), -4 + u * 8.6];
+  }, (v) => (Math.abs(v - 0.5) < 0.28 ? [0.09, 0.13, 0.22] : [0.86, 0.87, 0.88]));
+  grid(14, 1, (u, v) => [(v - 0.5) * 2.1 * Math.sqrt(Math.max(0, 1 - Math.pow(u, 2.6))) * (0.75 + 0.25 * Math.min(1, u * 4)), 0.76 + u * u * 0.35, -4 + u * 8.6], () => [0.46, 0.33, 0.21]);
+  const sail = (z0: number, z1: number, top: number, zt: number, y0: number) => grid(8, 8, (u, v) => {
+    const y = y0 + (top - y0) * v, a = z0 + (zt - z0) * v, b = z1 + (zt - z1) * v;
+    return [Math.sin(u * Math.PI) * 0.75 * (1 - v * 0.7), y, a + (b - a) * u];
+  }, () => [0.9, 0.89, 0.85]);
+  sail(-3.4, 0.2, 11, 0.2, 1.9);
+  sail(0.5, 4.3, 9.4, 0.4, 1.4);
+  grid(1, 6, (u, v) => [Math.cos(v * 6.283) * 0.06, 0.8 + u * 10.6, 0.3 + Math.sin(v * 6.283) * 0.06], () => [0.7, 0.71, 0.73]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+})();
+
+function buildBoats(z0: number, rand: () => number): THREE.Mesh | null {
+  const parts: THREE.BufferGeometry[] = [];
+  if (rand() < 0.6) {
     const z = z0 - rand() * CHUNK_LENGTH;
-    const x = roadX(z) + 60 + rand() * 200;
-    if (terrainY(x, z) > waterY(z) - 1) continue;
-    const boat = new THREE.Group();
-    boat.add(new THREE.Mesh(hullGeo, redMaterial), new THREE.Mesh(sailGeo, whiteMaterial));
-    boat.position.set(x, waterY(z) + 0.2, z);
-    boat.rotation.y = rand() * Math.PI;
-    boat.scale.setScalar(1.6 + rand() * 1.4);
-    group.add(boat);
+    const x = roadX(z) + 75 + rand() * 260;
+    if (terrainY(x, z) < waterY(z) - 1) {
+      const k = 1 + rand() * 0.6;
+      parts.push(yacht.clone().scale(k, k, k).rotateZ((rand() - 0.5) * 0.12).rotateY(rand() * 6.3).translate(x, waterY(z) - 0.35, z));
+    }
   }
+  if (!parts.length) return null;
+  return new THREE.Mesh(parts[0], boatMaterial);
 }
 
-/** 도로 양옆 가드레일(레일 + 기둥), 급커브 표지판, 가로등 */
-function buildRoadside(group: THREE.Group, z0: number, z1: number): void {
-  const rails: THREE.BufferGeometry[] = [];
+const postGeometry = new THREE.BoxGeometry(0.1, 1.05, 0.14).translate(0, 0.32, 0);
+const spacerGeometry = new THREE.BoxGeometry(0.16, 0.26, 0.12).translate(0, 0.69, 0);
+const signPole = new THREE.CylinderGeometry(0.04, 0.04, 2.6, 8).translate(0, 1.3, 0);
+const signPlate = new THREE.BoxGeometry(0.85, 0.85, 0.02).rotateZ(Math.PI / 4).translate(0, 2.55, 0.05);
+/** 가로등: 위에서 도로 쪽으로 휘는 기둥 (도로 쪽 = -x) */
+const lampPole = ((): THREE.BufferGeometry => {
+  const curve = new THREE.CatmullRomCurve3([[0, -0.3, 0], [0, 2, 0], [0, 5.6, 0], [-0.25, 6.9, 0], [-1.0, 7.45, 0], [-2.0, 7.6, 0]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
+  const g = mergeGeometries([
+    new THREE.TubeGeometry(curve, 22, 0.065, 8),
+    new THREE.CylinderGeometry(0.11, 0.13, 0.9, 10).translate(0, 0.35, 0),
+    new THREE.BoxGeometry(0.85, 0.1, 0.3).rotateZ(-0.05).translate(-2.25, 7.62, 0),
+  ]);
+  return g;
+})();
+const lampLens = new THREE.BoxGeometry(0.66, 0.04, 0.22).rotateZ(-0.05).translate(-2.28, 7.555, 0);
+
+/** 가드레일(W자 단면), 가로등, 급커브 표지판 */
+function buildRoadside(group: THREE.Group, z0: number): void {
+  const metal: THREE.BufferGeometry[] = [];
+  const lenses: THREE.BufferGeometry[] = [];
+  const at = new THREE.Vector3();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
+  const put = (g: THREE.BufferGeometry, z: number, lateral: number, turn = 0) => {
+    roadPoint(z, lateral, 0, at);
+    q.setFromAxisAngle(up, Math.atan(roadDX(z)) + turn);
+    return g.clone().applyMatrix4(m.compose(at, q, one));
+  };
   for (const side of [-1, 1]) {
-    const edge = side * RAIL_LATERAL;
-    rails.push(wall(z0, z1, edge, 0.5, 0.88));
+    // W빔: 도로 쪽으로 두 번 볼록한 강판
+    const wave = [[0, 0.53], [0.075, 0.57], [0.08, 0.63], [0.01, 0.69], [0.08, 0.75], [0.075, 0.81], [0, 0.85]];
+    metal.push(sweep(z0, wave.map(([o, y]) => [side * (RAIL_LATERAL - o), y] as [number, number]), 4));
+    for (let s = 0; s < CHUNK_LENGTH; s += 4) {
+      metal.push(put(postGeometry, z0 - s, side * (RAIL_LATERAL + 0.14)));
+      metal.push(put(spacerGeometry, z0 - s, side * (RAIL_LATERAL + 0.05)));
+    }
   }
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const one = new THREE.Vector3(1, 1, 1);
-  const up = new THREE.Vector3(0, 1, 0);
-  const p = new THREE.Vector3();
-
-  const postZs: number[] = [];
-  for (let z = z0; z > z1; z -= 4) postZs.push(z);
-  const posts = new THREE.InstancedMesh(postGeometry, postMaterial, postZs.length * 2);
-  postZs.forEach((z, i) => {
-    q.setFromAxisAngle(up, Math.atan(-roadDX(z)));
-    [-1, 1].forEach((side, k) => {
-      roadPoint(z, side * RAIL_LATERAL, 0, p);
-      m.compose(p, q, one);
-      posts.setMatrixAt(i * 2 + k, m);
-    });
-  });
-  group.add(posts);
-  const railMesh = new THREE.Mesh(mergeGeometries(rails), railMaterial);
-  rails.forEach((g) => g.dispose());
-  railMesh.castShadow = true;
-  group.add(railMesh);
-
-  // 커브가 심하면 노란 다이아몬드 표지판, 일정 간격으로 가로등
-  const zs = Math.floor(-z0 / 40);
-  const lampZ = z0 - 20;
-  const lampSide = zs % 2 === 0 ? 1 : -1;
-  const lampBase = roadPoint(lampZ, lampSide * (ROAD_HALF_WIDTH + 2), 0, new THREE.Vector3());
-  const lampPole = new THREE.Mesh(lampPoleGeometry, postMaterial);
-  lampPole.position.copy(lampBase);
-  const lampGlow = new THREE.Mesh(lampGlowGeometry, lampGlowMaterial);
-  lampGlow.position.copy(lampBase);
-  lampPole.userData.shared = lampGlow.userData.shared = true;
-  group.add(lampPole, lampGlow);
-
-  const curve = Math.abs(roadDX(z0 - 40) - roadDX(z0));
-  if (curve > 0.35) {
-    const side = roadDX(z0 - 40) > roadDX(z0) ? -1 : 1;
-    const base = roadPoint(z0 - 10, side * (ROAD_HALF_WIDTH + 2.2), 0, new THREE.Vector3());
-    const pole = new THREE.Mesh(signPoleGeometry, postMaterial);
-    const sign = new THREE.Mesh(signGeometry, signMaterial);
-    pole.position.copy(base);
-    sign.position.copy(base);
-    sign.rotation.y = Math.atan(-roadDX(z0 - 10)) + Math.PI;
-    pole.userData.shared = sign.userData.shared = true;
-    group.add(pole, sign);
+  for (let s = LAMP_EVERY / 2; s < CHUNK_LENGTH; s += LAMP_EVERY) {
+    if (inTunnel(z0 - s, 3)) continue;
+    metal.push(put(lampPole, z0 - s, LAMP_LATERAL + 1.7));
+    lenses.push(put(lampLens, z0 - s, LAMP_LATERAL + 1.7));
+  }
+  const curve = roadDX(z0 - 40) - roadDX(z0);
+  if (Math.abs(curve) > 0.35 && !inTunnel(z0 - 10, 10)) {
+    const side = curve > 0 ? -1 : 1;
+    metal.push(put(signPole, z0 - 10, side * (ROAD_HALF_WIDTH + 1.9)));
+    const plate = new THREE.Mesh(put(signPlate, z0 - 10, side * (ROAD_HALF_WIDTH + 1.9)), signMaterial);
+    group.add(plate);
+  }
+  const merged = mergeGeometries(metal);
+  metal.forEach((g) => g.dispose());
+  const mesh = new THREE.Mesh(merged, metalMaterial);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  if (lenses.length) {
+    group.add(new THREE.Mesh(mergeGeometries(lenses), lampGlowMaterial));
+    lenses.forEach((g) => g.dispose());
   }
 }
 
 class Chunk {
   readonly group = new THREE.Group();
+  readonly grass: THREE.Mesh | null;
 
   constructor(readonly index: number) {
     const z0 = -index * CHUNK_LENGTH;
-    const z1 = z0 - CHUNK_LENGTH;
     const rand = mulberry32(index * 9973 + 17);
+    const add = (mesh: THREE.Object3D | null) => { if (mesh) this.group.add(mesh); };
 
-    const terrain = new THREE.Mesh(buildTerrain(z0, rand), terrainMaterial);
+    const terrain = new THREE.Mesh(buildTerrain(z0), terrainMaterial);
     terrain.receiveShadow = true;
-    this.group.add(terrain);
-
-    const road = new THREE.Mesh(ribbon(z0, z1, -ROAD_HALF_WIDTH, ROAD_HALF_WIDTH, 0.02), roadMaterial);
+    add(terrain);
+    const road = new THREE.Mesh(sweep(z0, [[-ROAD_HALF_WIDTH, 0], [0, 0.05], [ROAD_HALF_WIDTH, 0]]), roadMaterial);
     road.receiveShadow = true;
-    this.group.add(road);
-    // 중앙 점선과 양쪽 실선을 한 메쉬로
-    const lines = [
-      ribbon(z0, z1, -0.12, 0.12, 0.04, [4, 6]),
-      ribbon(z0, z1, -ROAD_HALF_WIDTH + 0.3, -ROAD_HALF_WIDTH + 0.5, 0.04),
-      ribbon(z0, z1, ROAD_HALF_WIDTH - 0.5, ROAD_HALF_WIDTH - 0.3, 0.04),
-    ];
-    this.group.add(new THREE.Mesh(mergeGeometries(lines), lineMaterial));
-    lines.forEach((g) => g.dispose());
-
-    buildRoadside(this.group, z0, z1);
-    buildScenery(this.group, z0, index, rand);
+    add(road);
+    buildRoadside(this.group, z0);
+    add(buildRocks(scatterRocks(z0, rand)));
+    add(buildPlants(scatterTrees(z0, rand), true));
+    this.grass = buildPlants(scatterGrass(z0, rand), false);
+    add(this.grass);
+    add(buildWater(z0));
+    if (((index % 5) + 5) % 5 === 2) {
+      const village = buildVillage(z0, rand);
+      if (village) village.castShadow = village.receiveShadow = true;
+      add(village);
+    }
+    add(buildBoats(z0, rand));
   }
 
   dispose(): void {
-    this.group.traverse((obj) => {
-      if (obj instanceof THREE.InstancedMesh) obj.dispose();
-      else if (obj instanceof THREE.Mesh && obj.userData.shared !== true) obj.geometry.dispose();
-    });
+    this.group.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
   }
 }
 
@@ -557,7 +440,7 @@ export class ChunkManager {
         this.scene.remove(chunk.group);
         chunk.dispose();
         this.chunks.delete(index);
-      }
+      } else if (chunk.grass) chunk.grass.visible = Math.abs(index - current) <= GRASS_CHUNKS;
     }
     // 한 프레임에 하나씩만 만들어 끊김을 줄인다 (첫 프레임은 전부)
     const budget = this.chunks.size === 0 ? Infinity : 1;

@@ -1,0 +1,192 @@
+import * as THREE from 'three';
+import { reflect } from '../world/light';
+
+/** 표면 재질 하나. c 색, r 거칠기, m 금속성, h 높이(0.5가 기준, 낮으면 파인 틈), glow 밤에 켜지는 정도 */
+export interface Finish { c: string | CanvasGradient; r: number; m?: number; h?: number; glow?: number }
+
+export const CHROME: Finish = { c: '#d6d9dc', r: 0.1, m: 1 };
+export const GLASS: Finish = { c: '#0b0f12', r: 0.04 };
+export const RUBBER: Finish = { c: '#0d0d0e', r: 0.55 };
+export const PLASTIC: Finish = { c: '#17181a', r: 0.62 };
+export const GAP: Finish = { c: '#050506', r: 0.7, h: 0 };
+/** 작은 부품이 통째로 가져다 쓰는 단색 칸 */
+export const SWATCHES = {
+  paint: null as Finish | null, upper: null as Finish | null,
+  chrome: CHROME, plastic: PLASTIC, under: { c: '#060607', r: 0.95 } as Finish, glass: GLASS,
+  tyre: { c: '#121213', r: 0.9 } as Finish, alloy: { c: '#a9adb2', r: 0.28, m: 0.9 } as Finish,
+  gunmetal: { c: '#34373b', r: 0.35, m: 0.85 } as Finish, steel: { c: '#8b8d8f', r: 0.35, m: 1 } as Finish,
+  caliper: { c: '#a81414', r: 0.35 } as Finish, lamp: { c: '#fff6e2', r: 0.06, glow: 1 } as Finish,
+  bowl: { c: '#c3c8cc', r: 0.16, m: 0.9 } as Finish, red: { c: '#8f0d0a', r: 0.08, glow: 0.75 } as Finish,
+  amber: { c: '#b4540a', r: 0.1, glow: 0.12 } as Finish, cream: { c: '#e9e3d2', r: 0.35 } as Finish,
+  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish,
+};
+export type Swatch = keyof typeof SWATCHES;
+export type View = 'side' | 'front' | 'rear' | 'top';
+export type Pt = [number, number];
+
+const CELL = 48;
+
+/**
+ * 차체 도장. 옆·앞·뒤·위에서 본 그림을 미터 좌표로 그려 차체 면에 투영한다.
+ * 창문, 문틈, 등화류처럼 경계가 또렷해야 하는 것을 그림으로 처리해 차체 전체를 한 번에 그린다.
+ * 색 그림 한 장과, 높이(R)·거칠기(G)·금속성 또는 발광(B)을 담은 그림 한 장.
+ */
+export class Paint {
+  private color: CanvasRenderingContext2D;
+  private surf: CanvasRenderingContext2D;
+  private k: number;
+  private w = 2048;
+  private hgt: number;
+  private origin: Record<View, Pt>;
+  private readonly swatches: Swatch[] = Object.keys(SWATCHES) as Swatch[];
+
+  constructor(private len: number, private wid: number, private top: number, paint: Finish, upper: Finish) {
+    this.k = 2048 / Math.max(len, wid * 2 + 0.05);
+    const row = Math.ceil(top * this.k);
+    this.hgt = Math.min(2048, CELL + row * 2 + Math.ceil((wid / 2) * this.k) + 12);
+    const fit = (2048 - CELL - 12) / (top * 2 + wid / 2);
+    if (this.k > fit) this.k = fit;
+    const r = Math.ceil(top * this.k);
+    this.origin = { side: [0, CELL], front: [0, CELL + r], rear: [Math.ceil(wid * this.k) + 8, CELL + r], top: [0, CELL + r * 2 + 10] };
+    const mk = (): CanvasRenderingContext2D => {
+      const c = document.createElement('canvas');
+      c.width = this.w; c.height = this.hgt;
+      return c.getContext('2d')!;
+    };
+    this.color = mk();
+    this.surf = mk();
+    for (const c of [this.color, this.surf]) { c.lineJoin = 'round'; c.lineCap = 'round'; }
+    this.apply(paint, (c) => c.fillRect(0, 0, this.w, this.hgt));
+    this.swatches.forEach((s, i) => this.apply(SWATCHES[s] ?? (s === 'upper' ? upper : paint), (c) => c.fillRect(i * CELL, 0, CELL, CELL)));
+  }
+
+  /** 한 재질로 두 그림에 같은 모양을 그린다 */
+  private apply(f: Finish, draw: (c: CanvasRenderingContext2D) => void): void {
+    const b = f.glow ? 128 + f.glow * 127 : (f.m ?? 0) * 126;
+    const s = `rgb(${Math.round((f.h ?? 0.5) * 255)},${Math.round(f.r * 255)},${Math.round(b)})`;
+    this.color.fillStyle = this.color.strokeStyle = f.c;
+    this.surf.fillStyle = this.surf.strokeStyle = s;
+    draw(this.color);
+    draw(this.surf);
+  }
+
+  /** 이후 그리기를 한 방향의 미터 좌표로 바꾼다. 옆·위는 [z, y|x], 앞·뒤는 [x, y] */
+  view(v: View): this {
+    const [ox, oy] = this.origin[v];
+    const k = this.k;
+    const h = v === 'top' ? this.wid / 2 : this.top;
+    const w = v === 'side' || v === 'top' ? this.len : this.wid;
+    for (const c of [this.color, this.surf]) {
+      c.restore(); c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.beginPath();
+      // 위 그림은 차 가운데 선 너머까지 조금 더 그려, 가운데에서 이웃 그림이 번지지 않게 한다
+      c.rect(ox, oy - (v === 'top' ? 8 : 0), w * k + 3, h * k + (v === 'top' ? 8 : 0));
+      c.clip();
+      if (v === 'top') c.setTransform(k, 0, 0, k, ox + (this.len / 2) * k, oy);
+      else c.setTransform(v === 'front' ? -k : k, 0, 0, -k, ox + (w / 2) * k, oy + this.top * k);
+    }
+    return this;
+  }
+
+  fill(p: Path2D, f: Finish): void { this.apply(f, (c) => c.fill(p)); }
+  line(p: Path2D, width: number, f: Finish): void { this.apply(f, (c) => { c.lineWidth = width; c.stroke(p); }); }
+  /** 거칠기는 그대로 두고 색만 어둡게 덧칠한다 */
+  shade(p: Path2D, c: string | CanvasGradient): void { this.color.fillStyle = c; this.color.fill(p); }
+  /** 문틈·보닛 틈: 가는 어두운 홈 */
+  gap(...pts: Pt[]): void { this.line(curve(pts), 0.008, GAP); }
+  clip(p: Path2D, draw: () => void): void {
+    for (const c of [this.color, this.surf]) { c.save(); c.clip(p); }
+    draw();
+    for (const c of [this.color, this.surf]) c.restore();
+  }
+  gradient(a: Pt, b: Pt, ...stops: [number, string][]): CanvasGradient {
+    const g = this.color.createLinearGradient(...a, ...b);
+    for (const [t, c] of stops) g.addColorStop(t, c);
+    return g;
+  }
+  radial(at: Pt, r: number, ...stops: [number, string][]): CanvasGradient {
+    const g = this.color.createRadialGradient(...at, 0, ...at, r);
+    for (const [t, c] of stops) g.addColorStop(t, c);
+    return g;
+  }
+  text(s: string, x: number, y: number, size: number, f: Finish, font = '700', flip = false): void {
+    this.apply(f, (c) => {
+      c.save();
+      c.translate(x, y); c.scale(flip ? -size / 100 : size / 100, -size / 100);
+      c.font = `${font} 100px "Helvetica Neue", Arial, sans-serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(s, 0, 0);
+      c.restore();
+    });
+  }
+
+  uv(v: View, x: number, y: number, z: number): Pt {
+    const [ox, oy] = this.origin[v];
+    const k = this.k;
+    const px = v === 'side' || v === 'top' ? z + this.len / 2 : (v === 'front' ? -x : x) + this.wid / 2;
+    const py = v === 'top' ? Math.abs(x) : this.top - y;
+    return [(ox + px * k) / this.w, 1 - (oy + py * k) / this.hgt];
+  }
+  swatch(s: Swatch): Pt {
+    return [((this.swatches.indexOf(s) + 0.5) * CELL) / this.w, 1 - (CELL / 2) / this.hgt];
+  }
+
+  material(glow: { value: number }): THREE.MeshPhysicalMaterial {
+    const tex = (c: CanvasRenderingContext2D): THREE.CanvasTexture => {
+      const t = new THREE.CanvasTexture(c.canvas);
+      t.anisotropy = 8;
+      // 그림은 GPU에 올린 뒤에는 필요 없다. 캔버스 메모리를 돌려준다.
+      t.onUpdate = () => { c.canvas.width = c.canvas.height = 1; t.onUpdate = null; };
+      return t;
+    };
+    const map = tex(this.color);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const surf = tex(this.surf);
+    const m = reflect(new THREE.MeshPhysicalMaterial({
+      map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
+      roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.03, vertexColors: true,
+    }));
+    m.onBeforeCompile = (s) => {
+      s.uniforms.glow = glow;
+      s.fragmentShader = s.fragmentShader
+        .replace('void main() {', 'uniform float glow;\nvoid main() {')
+        .replace('#include <metalnessmap_fragment>', `
+          float mg = texture2D(metalnessMap, vMetalnessMapUv).b * 2.0;
+          float metalnessFactor = mg < 1.0 ? mg : 0.0;
+          totalEmissiveRadiance += diffuseColor.rgb * max(mg - 1.0, 0.0) * glow;`)
+        // 투명 도장막은 매끈한 면(도장·유리·크롬)에만 얹는다. 고무와 플라스틱은 무광으로 남긴다.
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);');
+    };
+    return m;
+  }
+}
+
+/** 점을 잇는 선 (닫지 않음) */
+export function curve(pts: Pt[]): Path2D {
+  const p = new Path2D();
+  pts.forEach((q, i) => (i ? p.lineTo(...q) : p.moveTo(...q)));
+  return p;
+}
+
+/** 모서리를 둥글린 다각형 */
+export function shape(pts: Pt[], r = 0.02): Path2D {
+  const p = new Path2D();
+  const n = pts.length;
+  const mid = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  p.moveTo(...mid(pts[n - 1], pts[0]));
+  for (let i = 0; i < n; i++) {
+    const m = mid(pts[i], pts[(i + 1) % n]);
+    p.arcTo(...pts[i], ...m, r);
+    p.lineTo(...m);
+  }
+  p.closePath();
+  return p;
+}
+
+export function circle(x: number, y: number, r: number): Path2D {
+  const p = new Path2D();
+  p.arc(x, y, r, 0, Math.PI * 2);
+  return p;
+}
+export const mirror = (pts: Pt[]): Pt[] => pts.map(([x, y]) => [-x, y]);

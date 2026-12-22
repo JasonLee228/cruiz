@@ -8,7 +8,11 @@ body[data-phase='sunset'] { --accent: #f6a5a0; --accent-text: #fff; }
 body[data-phase='night'] { --accent: #b48cf5; --accent-text: #fff; }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #f2b880; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #8fb2cf; }
+/* 배경 사진을 받는 동안은 하늘색 바탕만 보이고, 준비되면 풍경이 서서히 나타난다 */
+body { background: linear-gradient(#5f93c4, #c9d9e2 58%, #6f7f72 58.5%, #4b5648); }
+#scene { opacity: 0; transition: opacity 0.8s ease; }
+body.ready #scene { opacity: 1; }
 body {
   font-family: 'Plus Jakarta Sans', ui-rounded, 'SF Pro Rounded', 'Nunito', system-ui, -apple-system, sans-serif;
   color: #fff;

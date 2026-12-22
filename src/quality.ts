@@ -39,7 +39,7 @@ export class Quality {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.post.enabled = this.level === 'high';
     if (this.post.enabled) this.post.resize(window.innerWidth, window.innerHeight);
-    const shadow = this.level === 'low' ? 512 : 1024;
+    const shadow = this.level === 'high' ? 2048 : this.level === 'medium' ? 1024 : 512;
     if (this.sun.shadow.mapSize.x !== shadow) {
       this.sun.shadow.mapSize.set(shadow, shadow);
       this.sun.shadow.map?.dispose();

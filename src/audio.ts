@@ -14,11 +14,14 @@ const KEY = 'cruiz.sound';
  */
 const CYCLES = engineCycles as Record<CarId, number[][]>;
 
-/** 차종별 음량, 그리고 가속 페달을 뗐을 때와 끝까지 밟았을 때의 밝기(저역 통과 Hz) */
-const TONE: Record<CarId, { gain: number; closed: number; open: number }> = {
+/**
+ * 차종별 음량, 그리고 가속 페달을 뗐을 때와 끝까지 밟았을 때의 밝기(저역 통과 Hz).
+ * natural: 밟을 때와 뗄 때의 소리가 녹음에 다 있으므로 울림을 더하지 않고, 힘에 맞는 곳을 골라 재생한다.
+ */
+const TONE: Record<CarId, { gain: number; closed: number; open: number; natural?: boolean }> = {
   classic: { gain: 0.8, closed: 2200, open: 9000 },
   hatch: { gain: 0.75, closed: 2600, open: 15000 },
-  sports: { gain: 1, closed: 3000, open: 18000 },
+  sports: { gain: 1.3, closed: 14000, open: 18000, natural: true },
   suv: { gain: 0.85, closed: 1800, open: 10000 },
   van: { gain: 0.75, closed: 2000, open: 9000 },
 };
@@ -28,6 +31,7 @@ interface Engine {
   id: CarId;
   node: AudioWorkletNode;
   rpm: AudioParam;
+  load: AudioParam;
   filter: BiquadFilterNode;
   out: GainNode;
 }
@@ -75,6 +79,7 @@ export class Sound {
   private master!: GainNode;
   private engine: Engine | null = null;
   private engineBus!: GainNode;
+  private echoBus!: GainNode;
   private worklet: Promise<void> | null = null;
   private car: CarId = 'classic';
   private files = new Map<CarId, Promise<ArrayBuffer>>();
@@ -139,7 +144,9 @@ export class Sound {
     echo.buffer = outdoorEcho(ctx);
     const wet = ctx.createGain();
     wet.gain.value = 0.5;
-    this.engineBus.connect(echo).connect(wet).connect(this.master);
+    this.echoBus = ctx.createGain();
+    this.echoBus.connect(this.engineBus);
+    this.echoBus.connect(echo).connect(wet).connect(this.master);
     void this.startEngine();
 
     // 바람·노면: 갈색 잡음을 속도에 따라 크게, 밝게.
@@ -196,12 +203,12 @@ export class Sound {
   private async startEngine(): Promise<void> {
     const ctx = this.ctx!;
     const id = this.car;
-    let samples: Float32Array;
+    let samples: Float32Array[];
     try {
       this.worklet ??= ctx.audioWorklet.addModule(workletUrl);
       await this.worklet;
       const buffer = await ctx.decodeAudioData((await this.file(id)).slice(0)); // decodeAudioData가 원본을 비우므로 복사본을 준다
-      samples = buffer.getChannelData(0);
+      samples = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
     } catch (e) {
       console.warn('엔진 소리를 불러오지 못했어요', e);
       return;
@@ -214,16 +221,16 @@ export class Sound {
     filter.type = 'lowpass';
     filter.frequency.value = TONE[id].closed;
     filter.Q.value = 0.5;
-    filter.connect(out).connect(this.engineBus);
+    filter.connect(out).connect(TONE[id].natural ? this.engineBus : this.echoBus);
     const tracks = CYCLES[id].map(([take, first, ...lengths]) => {
       let t = first;
       return { take, times: [t, ...lengths.map((d) => (t += d / 1e5))] };
     });
-    const node = new AudioWorkletNode(ctx, 'engine', { numberOfInputs: 0, outputChannelCount: [1], processorOptions: { samples, tracks } });
+    const node = new AudioWorkletNode(ctx, 'engine', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks, natural: TONE[id].natural } });
     const rpm = node.parameters.get('rpm')!;
     rpm.value = DRIVETRAINS[id].idle;
     node.connect(filter);
-    this.engine = { id, node, rpm, filter, out };
+    this.engine = { id, node, rpm, load: node.parameters.get('load')!, filter, out };
   }
 
   private stopEngine(): void {
@@ -260,6 +267,7 @@ export class Sound {
     const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
     e.rpm.setTargetAtTime(rpm * (1 + 0.004 * sway), t, 0.03);
     load = Math.max(0, load + 0.04 * sway);
+    e.load.setTargetAtTime(Math.min(1, load), t, 0.03);
     const rev = rpm / DRIVETRAINS[e.id].redline;
     e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.05);
     e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.05);

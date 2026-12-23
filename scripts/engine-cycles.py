@@ -19,21 +19,23 @@ MARGIN = 0.06  # 구간 앞뒤에 더 붙이는 길이(s)
 # k: 따라가는 선 / 엔진 사이클(크랭크 두 바퀴) 주파수. rpm = 선 / k * 120
 # tracks: (녹음, k, [(초, Hz), ...]),  loops: (rpm, 쓸 녹음 번호들)
 CARS = {
-    # 크로스플레인 8기통. 낮은 회전은 Challenger 배기음, 높은 회전은 전력 가속하는 Camaro의 실제 주행음.
-    # 두 녹음의 음색 차이는 match로 줄인다 (맞출 녹음, 기준 녹음).
-    'sports': dict(match=('760645', '370277'), tracks=[
-        ('370277', 8, [(3.75, 255), (3.9, 285), (4.15, 315), (4.4, 290), (4.7, 250), (5.0, 215)]),
-        ('370277', 8, [(5.9, 312), (6.25, 345), (6.6, 388), (7.0, 425)]),
-        ('370277', 8, [(8.0, 312), (9.0, 365), (9.75, 407)]),
-        ('370277', 8, [(10.45, 280), (12.5, 345), (14.6, 401)]),
-        ('370277', 8, [(15.35, 309), (17.6, 346)]),
+    # 크로스플레인 8기통 Challenger 배기음 하나로만 만든다. natural: 스테레오와 세기 변화를 녹음 그대로 살린다.
+    'sports': dict(natural=True, tracks=[
         ('760645', 8, [(41.0, 57), (43.2, 53), (45.8, 48), (48.5, 45)]),
-        ('760645', 8, [(98.6, 72), (99.3, 77), (100.2, 78), (101.0, 73), (102.2, 66)]),
-        ('760645', 8, [(167.5, 90), (168.5, 97), (169.8, 90), (171.1, 77)]),
-        ('760645', 8, [(91.5, 106), (92.5, 119), (93.15, 129)]),
+        ('760645', 8, [(126.5, 41), (131.0, 40.5), (136.2, 41)]),
+        ('760645', 8, [(144.4, 47), (147.0, 46), (150.0, 47)]),
+        ('760645', 8, [(57.4, 94), (58.5, 105), (59.3, 110), (60.0, 102), (61.0, 93), (62.0, 88)]),
+        ('760645', 8, [(62.8, 101), (63.5, 118), (64.5, 143), (65.5, 157), (66.5, 165), (67.5, 158), (68.5, 144), (70.0, 129), (71.0, 116), (72.0, 100), (73.0, 89), (74.0, 82), (75.5, 83)]),
+        ('760645', 8, [(90.6, 84), (91.5, 98), (92.5, 120), (93.15, 128)]),
+        ('760645', 8, [(94.2, 111), (95.0, 103), (96.0, 90), (97.0, 74)]),
+        ('760645', 8, [(98.6, 70), (99.3, 76), (100.2, 78), (101.0, 72), (102.2, 63), (104.0, 63), (105.6, 62)]),
         ('760645', 8, [(106.4, 74), (107.0, 83), (107.6, 95), (108.2, 112), (109.0, 130), (109.7, 150), (110.3, 175), (110.9, 202), (111.65, 221)]),
-        ('760645', 8, [(152.9, 117), (153.5, 128), (154.4, 140), (155.3, 160), (156.1, 178)]),
-        ('760645', 8, [(156.8, 137), (157.4, 145), (158.1, 162), (158.8, 185), (159.6, 197), (160.7, 189), (162.0, 172), (163.3, 148), (164.3, 123)]),
+        ('760645', 8, [(113.2, 140), (113.6, 139), (114.5, 125), (115.5, 110), (116.5, 96), (118.0, 89), (119.0, 84), (120.5, 77)]),
+        ('760645', 8, [(152.0, 92), (152.9, 109), (153.5, 121), (154.4, 139), (155.3, 158), (156.1, 178)]),
+        ('760645', 8, [(156.9, 137), (157.4, 145), (158.1, 162), (158.8, 182), (159.6, 197), (160.7, 185), (162.0, 162), (163.3, 137), (164.3, 113)]),
+        ('760645', 8, [(167.7, 93), (168.5, 97), (169.5, 86), (170.5, 78), (171.0, 76)]),
+        ('760645', 8, [(177.9, 87), (178.6, 93), (179.2, 92), (180.0, 84), (181.0, 85), (182.0, 81)]),
+        ('760645', 8, [(183.0, 94), (184.0, 108), (185.0, 120), (186.0, 132), (187.0, 133), (188.0, 126), (189.5, 121), (190.5, 107), (191.5, 100), (192.5, 97), (193.6, 104)]),
     ]),
     # 4기통 터보 해치백 (공회전만 다른 해치백)
     'hatch': dict(tracks=[
@@ -70,11 +72,12 @@ CARS = {
 }
 
 
-def load(folder, sid):
+def load(folder, sid, ch=1):
     f = next(pathlib.Path(folder).glob(f'{sid}.*'))
-    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', f, '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
-    x = np.frombuffer(raw, np.float32).astype(float)
-    return sg.sosfiltfilt(sg.butter(2, 28, 'high', fs=SR, output='sos'), x)
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', f, '-ac', str(ch), '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True, check=True).stdout
+    x = np.frombuffer(raw, np.float32).astype(float).reshape(-1, ch).T
+    x = sg.sosfiltfilt(sg.butter(2, 28, 'high', fs=SR, output='sos'), x)
+    return x if ch > 1 else x[0]
 
 
 def warp(x, t, f, k):
@@ -159,19 +162,8 @@ def build(job):
     spec, cache = CARS[car], {}
     parts, table, at, shapes = [], [], 0, []
     m = int(MARGIN * SR)
-    if 'match' in spec:
-        src, ref = spec['match']
-        for sid in (src, ref): cache[sid] = load(folder, sid)
-        # 비슷한 회전수의 소리끼리 대역별 세기를 비교해 차이의 60%만큼 보정한다
-        def tone(sid):
-            g = [(t[0][0], t[-1][0]) for i, k, t in spec['tracks'] if i == sid and max(f for _, f in t) > 190 and min(f for _, f in t) < 330]
-            y = np.concatenate([cache[sid][int(a * SR):int(b * SR)] for a, b in g])
-            f, P = sg.welch(y / np.sqrt((y * y).mean()), SR, nperseg=4096)
-            return f, gaussian_filter1d(10 * np.log10(np.interp(np.geomspace(40, 20000, 200), f, P) + 1e-15), 8, mode='nearest')
-        diff = np.clip(0.6 * (tone(ref)[1] - tone(src)[1]), -9, 9)
-        spectrum = np.fft.rfft(cache[src])
-        hz = np.fft.rfftfreq(len(cache[src]), 1 / SR)
-        cache[src] = np.fft.irfft(spectrum * 10 ** (np.interp(hz, np.geomspace(40, 20000, 200), diff) / 20), len(cache[src]))
+    natural = spec.get('natural', False)
+    if natural: stereo = load(folder, spec['tracks'][0][0], 2)  # shortcut: natural은 한 녹음만 쓴다. 여러 녹음을 섞으려면 녹음마다 읽을 것
     for sid, k, guide in spec['tracks']:
         if sid not in cache:
             cache[sid] = load(folder, sid)
@@ -201,15 +193,23 @@ def build(job):
         lead = a - max(0, a - m)
         # 천천히 변하는 음량(멀어지는 차 등)만 고르게 한다. 사이클마다 다른 세기는 그대로 둔다.
         env = np.sqrt(gaussian_filter1d(seg * seg, 0.12 * SR, mode='nearest', truncate=3))
-        seg = np.tanh(seg / env * 0.12 / (a_rms(seg / env) + 1e-9))
+        if natural:
+            # 음색은 건드리지 않고 음량 차이만 천천히, 4분의 3만 줄인다. 폭발 사이의 강약과 힘줄 때의 세기가 남는다.
+            env = np.sqrt(gaussian_filter1d(seg * seg, 0.35 * SR, mode='nearest', truncate=3))
+            seg = stereo[:, max(0, a - m):b + m] / env ** 0.75
+        else:
+            seg = np.tanh(seg / env * 0.12 / (a_rms(seg / env) + 1e-9))[None]
         parts.append(seg)
         times = (marks - a + lead + at) / SR
         table.append([round(float(v), 5) for v in times])
-        at += len(seg)
+        at += seg.shape[1]
         print(f'{car:8s} {sid}  {len(marks) - 1:3d}사이클  {rpm.min():.0f}~{rpm.max():.0f}rpm', flush=True)
-    pcm = np.concatenate(parts).astype(np.float32).tobytes()
+    pcm = np.concatenate(parts, axis=1)
+    if natural: pcm *= 0.9 / np.abs(pcm).max()
+    ch = len(pcm)
+    pcm = pcm.T.astype(np.float32).tobytes()
     dst = ROOT / 'public/assets/engine' / f'{car}.mp3'
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-b:a', '128k', '-map_metadata', '-1', dst], input=pcm, check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', str(ch), '-i', '-', '-b:a', '128k', '-map_metadata', '-1', dst], input=pcm, check=True)
     # 구간마다 [녹음 번호(차 안에서 0부터), 첫 시각(s), 이후 사이클 길이(0.01ms) ...]
     sids = list(dict.fromkeys(sid for sid, _, _ in spec['tracks']))
     return car, [[sids.index(sid), t[0], *(round((b - a) * 1e5) for a, b in zip(t, t[1:]))] for (sid, _, _), t in zip(spec['tracks'], table)]

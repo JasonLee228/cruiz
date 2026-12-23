@@ -26,7 +26,7 @@
 
 | 파일 | 원본 (Freesound 번호) |
 |---|---|
-| engine/sports | [370277](https://freesound.org/s/370277/) Chevrolet Camaro 전력 가속 (biholao), 낮은 회전은 [760645](https://freesound.org/s/760645/) Dodge Challenger SRT 배기음 (JorisDJN) |
+| engine/sports | [760645](https://freesound.org/s/760645/) Dodge Challenger SRT 배기음 (JorisDJN) |
 | engine/hatch | [268622](https://freesound.org/s/268622/) Golf R 배기음, 공회전은 [522221](https://freesound.org/s/522221/) Peugeot 308 |
 | engine/classic | [808983](https://freesound.org/s/808983/) 복원한 Porsche 912 (vukongs) |
 | engine/suv | [840305](https://freesound.org/s/840305/), [840333](https://freesound.org/s/840333/), [840317](https://freesound.org/s/840317/) Porsche Cayenne (Robo9418) |

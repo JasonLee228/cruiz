@@ -18,3 +18,16 @@
 | plants, plants_n | island_tree_01, jacaranda_tree, tree_small_02, fir_tree_01, fir_sapling_medium, searsia_burchellii, searsia_lucida, wild_rooibos_bush, grass_medium_01 | 3D 모델을 여덟 방향에서 찍어 한 장으로 모음 |
 | rocks.bin, rocks, rocks_n | namaqualand_cliff_01, namaqualand_cliff_02, mountainside, namaqualand_boulder_02, namaqualand_boulder_04 | 삼각형을 줄이고 사진을 한 장으로 모음 |
 | water_n | 직접 생성 | 물결 높이를 계산해 만든 법선 |
+
+# 엔진 소리 출처
+
+모두 [Freesound](https://freesound.org) 의 CC0(퍼블릭 도메인) 녹음입니다. 미리듣기용 음원을 받아
+음량을 고르고, `scripts/engine-cycles.py` 로 엔진 사이클마다 시각을 표시했습니다. 게임은 `engine/` 폴더의 파일만 읽습니다.
+
+| 파일 | 원본 (Freesound 번호) |
+|---|---|
+| engine/sports | [760645](https://freesound.org/s/760645/) Dodge Challenger SRT 배기음 (JorisDJN) |
+| engine/hatch | [268622](https://freesound.org/s/268622/) Golf R 배기음, 공회전은 [522221](https://freesound.org/s/522221/) Peugeot 308 |
+| engine/classic | [808983](https://freesound.org/s/808983/) 복원한 Porsche 912 (vukongs) |
+| engine/suv | [840305](https://freesound.org/s/840305/), [840333](https://freesound.org/s/840333/), [840317](https://freesound.org/s/840317/) Porsche Cayenne (Robo9418) |
+| engine/van | [331707](https://freesound.org/s/331707/) 1974년식 폭스바겐 비틀 (be_a_hero_not_a_patriot) |

@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { RAIL_LATERAL, ROAD_HALF_WIDTH, roadDX, roadDY, roadX, roadY } from '../world/path';
 import type { InputState } from '../input';
+import { Gearbox } from './gearbox';
 import { buildCar, getSpec, type CarModel, type CarSpec, type Cockpit } from './models';
 
 const ACCEL = 7;
 const BRAKE = 12;
+/** 가속 키를 누르는 동안 목표 속도가 지금 속도보다 앞서갈 수 있는 폭 (m/s). 키를 떼면 이만큼만 더 빨라진다. */
+const LEAD = 6;
 const STEER_RATE = 0.55;
 /** 매뉴얼: 핸들을 끝까지 돌렸을 때의 회전 곡률 (1/m). 도로의 가장 급한 굽이(약 0.015)의 두 배 정도. */
 const MANUAL_CURVATURE = 0.03;
@@ -31,6 +34,7 @@ export class Car {
   targetSpeed = 22;
   /** 바퀴 조향 (-1..1), 화면 표현용 */
   steer = 0;
+  readonly gearbox = new Gearbox();
   yaw = 0;
   /** 도로 방향에 대한 차의 방향 (rad, +는 왼쪽). 매뉴얼에서만 벌어지고, 다른 모드에서는 0으로 돌아온다. */
   heading = 0;
@@ -45,6 +49,10 @@ export class Car {
   /** 오토: 차선 변경. 지금 향하는 차선과, 옮겨 가는 경로(from → to, 진행도 t). */
   private lane = { from: LANE, to: LANE, t: 1, wait: 0 };
   private wasAuto = false;
+  /** 오토가 속도까지 맡는다. 시작 화면에서는 끄고 천천히 달린다. */
+  autoPace = false;
+  /** 오토: 지금 기분(최고 속도 대비 비율), 다음에 바꿀 때까지, 사용자가 속도를 만진 뒤 기다리는 시간 (s) */
+  private pace = { mood: 0.7, wait: 0, hold: 0 };
 
   private wheels: THREE.Mesh[] = [];
   private wheelRadius = 0.38;
@@ -85,6 +93,7 @@ export class Car {
     this.halfWidth = spec.width / 2;
     this.length = spec.length;
     this.targetSpeed = Math.min(this.targetSpeed, this.maxSpeed);
+    this.gearbox.setCar(spec.id, this.speed);
     this.setNight(this.night);
     this.place();
   }
@@ -116,19 +125,26 @@ export class Car {
 
   update(dt: number, input: InputState): void {
     // 속도: ↑↓ 로 크루즈 속도를 바꾸고, 차는 그 속도로 부드럽게 맞춘다.
-    if (input.throttle > 0) this.targetSpeed = Math.min(this.maxSpeed, this.targetSpeed + ACCEL * dt);
+    if (input.throttle > 0) {
+      const ahead = Math.min(this.maxSpeed, this.targetSpeed + ACCEL * dt, this.speed + LEAD);
+      this.targetSpeed = Math.max(this.targetSpeed, ahead);
+    }
     if (input.throttle < 0) this.targetSpeed = Math.max(0, this.targetSpeed - BRAKE * dt);
 
     const manual = (this.manual = input.mode === 'manual');
     let steerInput = input.steer;
     const auto = input.mode === 'auto';
     if (auto) steerInput = this.autoSteer(dt, !this.wasAuto);
+    if (auto && this.autoPace) this.autoSpeed(dt, input.throttle, !this.wasAuto);
     this.wasAuto = auto;
     this.steer = THREE.MathUtils.damp(this.steer, steerInput, 8, dt);
 
     const offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - 0.8;
     const limit = offRoad ? Math.min(this.targetSpeed, 14) : this.targetSpeed;
-    this.speed = THREE.MathUtils.damp(this.speed, limit, 1.2, dt);
+    // 가속은 지금 단에서 낼 수 있는 만큼만. 변속하는 동안에는 잠깐 힘이 끊긴다.
+    const next = THREE.MathUtils.damp(this.speed, limit, 1.2, dt);
+    this.gearbox.update(dt, this.speed, (limit - this.speed) * 1.2, -roadDY(this.z));
+    this.speed = Math.min(next, this.speed + this.gearbox.maxAccel * dt);
 
     const yaw0 = roadYaw(this.z);
     if (manual) {
@@ -167,6 +183,31 @@ export class Car {
       this.wheelTurn = THREE.MathUtils.damp(this.wheelTurn, turn, 6, dt);
       this.cockpit.steering.rotation.z = -this.wheelTurn * 1.7;
     }
+  }
+
+  /**
+   * 자동 주행의 속도: 멈춰 있으면 출발하고, 달리면서 여유 있게 갔다가 속도를 냈다가 한다. 급한 굽이 앞에서는 미리 줄인다.
+   * 사용자가 속도 키를 누르면 그 속도를 5초 동안 지킨 뒤 다시 맡는다.
+   */
+  private autoSpeed(dt: number, throttle: number, entered: boolean): void {
+    const p = this.pace;
+    if (entered) p.hold = p.wait = 0;
+    if (throttle !== 0) p.hold = 5;
+    p.hold -= dt;
+    if (p.hold > 0) return;
+    p.wait -= dt;
+    if (p.wait <= 0) {
+      p.wait = 9 + Math.random() * 12;
+      p.mood = p.mood > 0.7 ? 0.5 + Math.random() * 0.15 : 0.78 + Math.random() * 0.17;
+    }
+    let curve = 0;
+    for (let d = 10; d <= 70; d += 20) {
+      curve = Math.max(curve, Math.abs(roadYaw(this.z - d - 10) - roadYaw(this.z - d + 10)) / 20);
+    }
+    const goal = Math.min(this.maxSpeed * p.mood, Math.sqrt(3.5 / Math.max(curve, 1e-4)));
+    // 목표를 지금 속도 가까이 두고 움직여야 가속이 부드럽다
+    const from = THREE.MathUtils.clamp(this.targetSpeed, this.speed - 3, this.speed + 4);
+    this.targetSpeed = from + THREE.MathUtils.clamp(goal - from, -4 * dt, 5 * dt);
   }
 
   /**

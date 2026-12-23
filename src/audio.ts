@@ -1,38 +1,41 @@
-// 주행 소리: 파일 없이 Web Audio로 만든다 (엔진 웅웅, 바람·노면, 멀리 파도).
+// 주행 소리: 엔진은 실제 녹음, 바람·노면과 멀리 파도는 Web Audio로 만든다.
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 첫 클릭·터치·키 입력에서 켠다.
 
 import type { CarId, CarSpec } from './car/models';
+import { DRIVETRAINS } from './car/gearbox';
+import engineCycles from './engineCycles.json';
+import tapeUrl from './engineTape.js?url&no-inline';
+import workletUrl from './engineWorklet.js?url&no-inline';
 
 const KEY = 'cruiz.sound';
 
-interface EngineVoice { type: OscillatorType; ratio: number; detune: number }
-/** 차종별 엔진 성격. 음높이는 차의 최고 속도 대비 비율로 올라간다. */
-interface EngineProfile {
-  voices: [EngineVoice, EngineVoice];
-  /** 공회전 음높이(Hz)와 최고 속도에서 더해지는 폭 */
-  base: number;
-  range: number;
-  /** 저역 통과 필터: 기본값과 속도에 따라 열리는 폭 (클수록 거칠고 밝다) */
-  cutoff: number;
-  cutoffRange: number;
-  gain: number;
-  /** 실린더 폭발처럼 떨리는 정도와 속도(음높이 대비 비율) */
-  chug: number;
-  chugRate: number;
-}
+/**
+ * 엔진음은 CC0 실제 녹음을 사이클 단위로 이어 재생한다 (engineWorklet.js, 출처는 public/assets/CREDITS.md).
+ * 녹음 구간마다 [녹음 번호, 첫 사이클의 시각(s), 이후 사이클의 길이(0.01ms) ...]. scripts/engine-cycles.py가 만든다.
+ */
+const CYCLES = engineCycles as Record<CarId, number[][]>;
 
-const ENGINES: Record<CarId, EngineProfile> = {
-  // 무난한 세단: 부드러운 웅웅
-  classic: { voices: [{ type: 'sawtooth', ratio: 1, detune: 0 }, { type: 'triangle', ratio: 1, detune: 7 }], base: 38, range: 70, cutoff: 220, cutoffRange: 500, gain: 1, chug: 0.15, chugRate: 0.5 },
-  // 작은 해치백: 높고 가벼운 붕붕
-  hatch: { voices: [{ type: 'square', ratio: 1, detune: 0 }, { type: 'triangle', ratio: 2, detune: -5 }], base: 52, range: 90, cutoff: 260, cutoffRange: 650, gain: 0.75, chug: 0.2, chugRate: 0.5 },
-  // 스포츠카: 높게 치솟는 거친 배기음
-  sports: { voices: [{ type: 'sawtooth', ratio: 1, detune: 0 }, { type: 'sawtooth', ratio: 1, detune: 14 }], base: 50, range: 150, cutoff: 350, cutoffRange: 1500, gain: 1.15, chug: 0.08, chugRate: 1 },
-  // SUV: 낮고 묵직한 저음 (한 옥타브 아래 음을 섞는다)
-  suv: { voices: [{ type: 'sawtooth', ratio: 1, detune: 0 }, { type: 'sine', ratio: 0.5, detune: 0 }], base: 32, range: 50, cutoff: 170, cutoffRange: 350, gain: 1.25, chug: 0.2, chugRate: 0.5 },
-  // 레트로 밴: 느리게 털털거리는 옛날 엔진
-  van: { voices: [{ type: 'triangle', ratio: 1, detune: 0 }, { type: 'square', ratio: 0.5, detune: 10 }], base: 30, range: 42, cutoff: 200, cutoffRange: 300, gain: 1, chug: 0.5, chugRate: 0.25 },
+/**
+ * 차종별 음량, 그리고 가속 페달을 뗐을 때와 끝까지 밟았을 때의 밝기(저역 통과 Hz).
+ * natural: 밟을 때와 뗄 때의 소리가 다 있는 긴 녹음. 울림을 더하지 않고 녹음을 길게 그대로 재생한다 (engineTape.js).
+ */
+const TONE: Record<CarId, { gain: number; closed: number; open: number; natural?: boolean }> = {
+  classic: { gain: 0.8, closed: 2200, open: 9000 },
+  hatch: { gain: 0.75, closed: 2600, open: 15000 },
+  sports: { gain: 1.15, closed: 14000, open: 18000, natural: true },
+  suv: { gain: 0.85, closed: 1800, open: 10000 },
+  van: { gain: 0.75, closed: 2000, open: 9000 },
 };
+
+/** 재생 중인 엔진 하나 */
+interface Engine {
+  id: CarId;
+  node: AudioWorkletNode;
+  rpm: AudioParam;
+  load?: AudioParam;
+  filter: BiquadFilterNode;
+  out: GainNode;
+}
 const VOLUME = 0.5;
 
 function noiseBuffer(ctx: AudioContext, seconds: number, brown: boolean): AudioBuffer {
@@ -51,17 +54,36 @@ function noiseBuffer(ctx: AudioContext, seconds: number, brown: boolean): AudioB
   return buf;
 }
 
+/** 길가 풍경에서 되돌아오는 울림. 좌우가 조금 달라 소리가 머릿속이 아니라 바깥에서 들린다. */
+function outdoorEcho(ctx: AudioContext): AudioBuffer {
+  const seconds = 0.7;
+  const buf = ctx.createBuffer(2, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buf.getChannelData(ch);
+    // 노면, 가드레일, 비탈에서 오는 첫 반사 몇 개와 흩어진 꼬리
+    for (const [ms, g] of [[7, 0.5], [13, -0.35], [22, 0.3], [37, 0.22], [58, -0.16]]) {
+      data[Math.floor((ctx.sampleRate * ms * (ch ? 1.17 : 1)) / 1000)] += g;
+    }
+    let soft = 0;
+    for (let i = Math.floor(ctx.sampleRate * 0.012); i < data.length; i++) {
+      const t = i / ctx.sampleRate;
+      soft += (Math.random() * 2 - 1 - soft) * (0.5 * Math.exp(-t * 4) + 0.06); // 늦은 울림일수록 고음이 줄어든다
+      data[i] += soft * 0.09 * Math.exp(-t * 9);
+    }
+  }
+  return buf;
+}
+
 export class Sound {
   enabled: boolean;
   private ctx: AudioContext | null = null;
   private master!: GainNode;
-  private engine: OscillatorNode[] = [];
-  private engineGain!: GainNode;
-  private engineFilter!: BiquadFilterNode;
-  private chug!: OscillatorNode;
-  private chugDepth!: GainNode;
-  private profile: EngineProfile = ENGINES.classic;
-  private maxSpeed = 33;
+  private engine: Engine | null = null;
+  private engineBus!: GainNode;
+  private echoBus!: GainNode;
+  private worklet: Promise<unknown> | null = null;
+  private car: CarId = 'classic';
+  private files = new Map<CarId, Promise<ArrayBuffer>>();
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
   private waveGain!: GainNode;
@@ -115,27 +137,18 @@ export class Sound {
     this.master.gain.value = 0;
     this.master.connect(ctx.destination);
 
-    // 엔진: 낮은 톱니파 두 개를 살짝 어긋나게 겹치고 저역 통과로 부드럽게.
-    this.engineFilter = ctx.createBiquadFilter();
-    this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 300;
-    this.engineFilter.Q.value = 0.7;
-    this.engineGain = ctx.createGain();
-    this.engineGain.gain.value = 0;
-    this.engineFilter.connect(this.engineGain).connect(this.master);
-    for (let i = 0; i < 2; i++) {
-      const osc = ctx.createOscillator();
-      osc.frequency.value = 40;
-      osc.connect(this.engineFilter);
-      osc.start();
-      this.engine.push(osc);
-    }
-    // 엔진 떨림: 느린 LFO로 엔진 음량을 흔든다.
-    this.chug = ctx.createOscillator();
-    this.chugDepth = ctx.createGain();
-    this.chug.connect(this.chugDepth).connect(this.engineGain.gain);
-    this.chug.start();
-    this.applyProfile();
+    // 엔진: 바로 들리는 소리에 야외의 울림을 섞는다
+    this.engineBus = ctx.createGain();
+    this.engineBus.connect(this.master);
+    const echo = ctx.createConvolver();
+    echo.normalize = false;
+    echo.buffer = outdoorEcho(ctx);
+    const wet = ctx.createGain();
+    wet.gain.value = 0.5;
+    this.echoBus = ctx.createGain();
+    this.echoBus.connect(this.engineBus);
+    this.echoBus.connect(echo).connect(wet).connect(this.master);
+    void this.startEngine();
 
     // 바람·노면: 갈색 잡음을 속도에 따라 크게, 밝게.
     const wind = ctx.createBufferSource();
@@ -168,47 +181,96 @@ export class Sound {
     sea.start();
   }
 
-  /** 차종이 바뀌면 바로 그 차의 엔진 소리로 바꾼다. */
+  /** 차종이 바뀌면 그 차의 엔진 소리를 받아 두고, 소리가 켜져 있으면 바로 바꾼다. */
   setCar(spec: CarSpec): void {
-    this.profile = ENGINES[spec.id] ?? ENGINES.classic;
-    this.maxSpeed = spec.maxSpeed;
-    if (!this.ctx) return;
-    // 바뀌는 순간 툭 끊기지 않게 엔진 음량을 잠깐 내렸다가 update()가 다시 올린다.
-    this.engineGain.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
-    this.applyProfile();
-    this.nextUpdate = this.ctx.currentTime + 0.12;
+    this.car = spec.id;
+    void this.file(spec.id).catch(() => { /* 재생할 때 다시 받는다 */ });
+    if (this.ctx) void this.startEngine();
   }
 
-  private applyProfile(): void {
-    const p = this.profile;
-    this.engine.forEach((osc, i) => {
-      osc.type = p.voices[i].type;
-      osc.detune.value = p.voices[i].detune;
+  private file(id: CarId): Promise<ArrayBuffer> {
+    let f = this.files.get(id);
+    if (!f) {
+      f = fetch(`${import.meta.env.BASE_URL}assets/engine/${id}.mp3`).then((r) => {
+        if (!r.ok) throw new Error(`${r.status} ${r.url}`);
+        return r.arrayBuffer();
+      });
+      f.catch(() => this.files.delete(id));
+      this.files.set(id, f);
+    }
+    return f;
+  }
+
+  private async startEngine(): Promise<void> {
+    const ctx = this.ctx!;
+    const id = this.car;
+    let samples: Float32Array[];
+    try {
+      this.worklet ??= Promise.all([ctx.audioWorklet.addModule(workletUrl), ctx.audioWorklet.addModule(tapeUrl)]);
+      await this.worklet;
+      const buffer = await ctx.decodeAudioData((await this.file(id)).slice(0)); // decodeAudioData가 원본을 비우므로 복사본을 준다
+      samples = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+    } catch (e) {
+      console.warn('엔진 소리를 불러오지 못했어요', e);
+      return;
+    }
+    if (this.car !== id || this.engine?.id === id) return;
+    this.stopEngine();
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = TONE[id].closed;
+    filter.Q.value = 0.5;
+    filter.connect(out).connect(TONE[id].natural ? this.engineBus : this.echoBus);
+    const tracks = CYCLES[id].map(([take, first, ...lengths]) => {
+      let t = first;
+      return { take, times: [t, ...lengths.map((d) => (t += d / 1e5))] };
     });
+    const node = new AudioWorkletNode(ctx, TONE[id].natural ? 'engine-tape' : 'engine', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks } });
+    const rpm = node.parameters.get('rpm')!;
+    rpm.value = DRIVETRAINS[id].idle;
+    node.connect(filter);
+    this.engine = { id, node, rpm, load: node.parameters.get('load'), filter, out };
   }
 
-  /** 매 프레임 불러도 되지만 실제 갱신은 0.1초마다 몇 개의 값만 바꾼다. */
-  update(speed: number, throttle: number, night: number): void {
+  private stopEngine(): void {
+    const old = this.engine;
+    if (!old) return;
+    this.engine = null;
+    const t = this.ctx!.currentTime;
+    old.out.gain.setTargetAtTime(0, t, 0.05);
+    setTimeout(() => {
+      old.node.port.postMessage('stop');
+      old.node.disconnect();
+      old.out.disconnect();
+    }, 400);
+  }
+
+  /** 매 프레임 불러도 된다. 실제 갱신은 0.03초마다 한다. */
+  update(speed: number, rpm: number, load: number, night: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.enabled || ctx.state !== 'running') return;
     const t = ctx.currentTime;
     if (t < this.nextUpdate) return;
-    this.nextUpdate = t + 0.1;
-    const p = this.profile;
+    this.nextUpdate = t + 0.03;
+    if (this.engine) this.updateEngine(this.engine, t, rpm, load);
     const s = Math.min(speed / 33, 1.2);
-    const r = Math.min(speed / this.maxSpeed, 1.1);
-    const load = Math.max(throttle, 0);
-    const pitch = p.base + r * p.range + load * p.range * 0.12;
-    this.engine.forEach((osc, i) => osc.frequency.setTargetAtTime(pitch * p.voices[i].ratio, t, 0.15));
-    this.engineFilter.frequency.setTargetAtTime(p.cutoff + r * p.cutoffRange + load * 200, t, 0.15);
-    const level = (0.05 + r * 0.07 + load * 0.03) * p.gain;
-    this.engineGain.gain.setTargetAtTime(level, t, 0.2);
-    this.chug.frequency.setTargetAtTime(pitch * p.chugRate, t, 0.15);
-    this.chugDepth.gain.setTargetAtTime(level * p.chug, t, 0.2);
-    this.windGain.gain.setTargetAtTime(s * s * 0.35, t, 0.3);
+    this.windGain.gain.setTargetAtTime(s * s * 0.2, t, 0.3);
     this.windFilter.frequency.setTargetAtTime(250 + s * 900, t, 0.3);
     // 밤에는 파도를 조금 더 또렷하게 (주변이 조용해진 느낌).
     this.waveGain.gain.setTargetAtTime(0.04 + night * 0.02, t, 1);
+  }
+
+  private updateEngine(e: Engine, t: number, rpm: number, load: number): void {
+    const tone = TONE[e.id];
+    // 실제 엔진처럼 회전수와 힘이 조금씩 흔들린다. 일정하게 달려도 한 음으로 굳지 않는다.
+    const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
+    e.rpm.setTargetAtTime(tone.natural ? rpm : rpm * (1 + 0.004 * sway), t, 0.03);
+    load = Math.max(0, load + 0.04 * sway);
+    e.load?.setTargetAtTime(Math.min(1, load), t, 0.03);
+    const rev = rpm / DRIVETRAINS[e.id].redline;
+    e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.05);
+    e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.05);
   }
 }

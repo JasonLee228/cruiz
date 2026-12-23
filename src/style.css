@@ -98,6 +98,10 @@ kbd {
 }
 .stat span { font-size: 24px; font-weight: 800; }
 .stat small { font-size: 12px; opacity: 0.85; }
+.stat.gear { position: relative; overflow: hidden; }
+/* 회전수: 한계에 가까울수록 오른쪽까지 찬다 */
+#hud-rev { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: currentColor; transform: scaleX(0); transform-origin: left; }
+.stat.gear small { min-width: 12px; text-align: center; }
 .badge { padding: 8px 14px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-weight: 800; font-size: 13px; }
 .badge[hidden] { display: none; }
 
@@ -199,6 +203,7 @@ kbd {
   .stat { padding: 8px 10px; }
   #btn-auto, #btn-manual { padding: 0 12px; }
   .stat span { font-size: 20px; }
+  .stat.gear { display: none; } /* 세로 폰에서는 자리가 없다 */
 }
 /* 폰 가로: 높이가 낮아 페달 간격을 줄인다 */
 @media (pointer: coarse) and (max-height: 480px) {

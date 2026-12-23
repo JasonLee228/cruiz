@@ -31,14 +31,14 @@ class EngineTape extends AudioWorkletProcessor {
     this.port.onmessage = () => { this.alive = false; };
     // 사이클마다: 시작 표본, 0.6초 평균 회전수(짧은 흔들림은 일부러 뺀다), 그 구간의 끝, 힘쓰는 정도
     this.cycles = [];
-    for (const { times: t } of tracks) {
+    for (const { take, times: t } of tracks) {
       const base = this.cycles.length;
       const end = base + t.length - 1;
       for (let i = 0; i < t.length; i++) {
         let a = i, b = i;
         while (a > 0 && t[i] - t[a] < 0.3) a--;
         while (b < t.length - 1 && t[b] - t[i] < 0.3) b++;
-        this.cycles.push({ i: base + i, t: t[i], at: t[i] * sampleRate, rpm: (120 * (b - a)) / (t[b] - t[a]), end, pull: 0.5, used: -1e9 });
+        this.cycles.push({ take, i: base + i, t: t[i], at: t[i] * sampleRate, rpm: (120 * (b - a)) / (t[b] - t[a]), end, pull: 0.5, used: -1e9 });
       }
       for (let i = base; i <= end; i++) {
         const a = this.cycles[Math.max(base, i - 8)];
@@ -66,7 +66,9 @@ class EngineTape extends AudioWorkletProcessor {
     for (const c of this.cycles) {
       const off = Math.abs(Math.log(c.rpm / rpm));
       if (c.end - c.i < 4 || (off > 0.35 && best)) continue;
-      const cost = off * 8 + 1.5 * Math.abs(c.pull - load) - this.hold(c, rpm) + 3.5 * Math.exp((c.used - this.time) / 20) + Math.random();
+      // 다른 녹음으로 왔다 갔다 하면 음색이 흔들리므로 되도록 같은 녹음에 머문다
+      const other = this.cur && this.cur.c.take !== c.take ? 1.5 : 0;
+      const cost = other + off * 8 + 1.5 * Math.abs(c.pull - load) - this.hold(c, rpm) + 3.5 * Math.exp((c.used - this.time) / 20) + Math.random();
       if (cost < bestCost) { bestCost = cost; best = c; }
     }
     return best;

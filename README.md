@@ -34,7 +34,7 @@ src/
   car/exterior.ts   차종별 겉모습 / wheel.ts 바퀴 / cockpit.ts 운전석
   car/camera.ts     카메라 모드
   car/gearbox.ts    차종별 자동 변속기 (단, 회전수)
-  audio.ts          주행 소리. 엔진 녹음을 골라 이어 붙이는 일은 engineWorklet.js, 스포츠카는 녹음을 길게 재생하는 engineTape.js
+  audio.ts          주행 소리. 엔진 녹음을 길게 재생하는 일은 engineTape.js
   world/path.ts     도로 중심선과 지형 높이 (z의 함수라 이음매 없이 무한)
   world/chunks.ts   80m 청크 단위로 지형·도로·나무 생성/제거
   world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사

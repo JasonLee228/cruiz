@@ -4,6 +4,7 @@
 import type { CarId, CarSpec } from './car/models';
 import { DRIVETRAINS } from './car/gearbox';
 import engineCycles from './engineCycles.json';
+import tapeUrl from './engineTape.js?url&no-inline';
 import workletUrl from './engineWorklet.js?url&no-inline';
 
 const KEY = 'cruiz.sound';
@@ -16,12 +17,12 @@ const CYCLES = engineCycles as Record<CarId, number[][]>;
 
 /**
  * 차종별 음량, 그리고 가속 페달을 뗐을 때와 끝까지 밟았을 때의 밝기(저역 통과 Hz).
- * natural: 밟을 때와 뗄 때의 소리가 녹음에 다 있으므로 울림을 더하지 않고, 힘에 맞는 곳을 골라 재생한다.
+ * natural: 밟을 때와 뗄 때의 소리가 다 있는 긴 녹음. 울림을 더하지 않고 녹음을 길게 그대로 재생한다 (engineTape.js).
  */
 const TONE: Record<CarId, { gain: number; closed: number; open: number; natural?: boolean }> = {
   classic: { gain: 0.8, closed: 2200, open: 9000 },
   hatch: { gain: 0.75, closed: 2600, open: 15000 },
-  sports: { gain: 1.3, closed: 14000, open: 18000, natural: true },
+  sports: { gain: 1.15, closed: 14000, open: 18000, natural: true },
   suv: { gain: 0.85, closed: 1800, open: 10000 },
   van: { gain: 0.75, closed: 2000, open: 9000 },
 };
@@ -31,7 +32,7 @@ interface Engine {
   id: CarId;
   node: AudioWorkletNode;
   rpm: AudioParam;
-  load: AudioParam;
+  load?: AudioParam;
   filter: BiquadFilterNode;
   out: GainNode;
 }
@@ -80,7 +81,7 @@ export class Sound {
   private engine: Engine | null = null;
   private engineBus!: GainNode;
   private echoBus!: GainNode;
-  private worklet: Promise<void> | null = null;
+  private worklet: Promise<unknown> | null = null;
   private car: CarId = 'classic';
   private files = new Map<CarId, Promise<ArrayBuffer>>();
   private windGain!: GainNode;
@@ -205,7 +206,7 @@ export class Sound {
     const id = this.car;
     let samples: Float32Array[];
     try {
-      this.worklet ??= ctx.audioWorklet.addModule(workletUrl);
+      this.worklet ??= Promise.all([ctx.audioWorklet.addModule(workletUrl), ctx.audioWorklet.addModule(tapeUrl)]);
       await this.worklet;
       const buffer = await ctx.decodeAudioData((await this.file(id)).slice(0)); // decodeAudioData가 원본을 비우므로 복사본을 준다
       samples = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
@@ -226,11 +227,11 @@ export class Sound {
       let t = first;
       return { take, times: [t, ...lengths.map((d) => (t += d / 1e5))] };
     });
-    const node = new AudioWorkletNode(ctx, 'engine', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks, natural: TONE[id].natural } });
+    const node = new AudioWorkletNode(ctx, TONE[id].natural ? 'engine-tape' : 'engine', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks } });
     const rpm = node.parameters.get('rpm')!;
     rpm.value = DRIVETRAINS[id].idle;
     node.connect(filter);
-    this.engine = { id, node, rpm, load: node.parameters.get('load')!, filter, out };
+    this.engine = { id, node, rpm, load: node.parameters.get('load'), filter, out };
   }
 
   private stopEngine(): void {
@@ -255,7 +256,7 @@ export class Sound {
     this.nextUpdate = t + 0.03;
     if (this.engine) this.updateEngine(this.engine, t, rpm, load);
     const s = Math.min(speed / 33, 1.2);
-    this.windGain.gain.setTargetAtTime(s * s * 0.35, t, 0.3);
+    this.windGain.gain.setTargetAtTime(s * s * 0.2, t, 0.3);
     this.windFilter.frequency.setTargetAtTime(250 + s * 900, t, 0.3);
     // 밤에는 파도를 조금 더 또렷하게 (주변이 조용해진 느낌).
     this.waveGain.gain.setTargetAtTime(0.04 + night * 0.02, t, 1);
@@ -265,9 +266,9 @@ export class Sound {
     const tone = TONE[e.id];
     // 실제 엔진처럼 회전수와 힘이 조금씩 흔들린다. 일정하게 달려도 한 음으로 굳지 않는다.
     const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
-    e.rpm.setTargetAtTime(rpm * (1 + 0.004 * sway), t, 0.03);
+    e.rpm.setTargetAtTime(tone.natural ? rpm : rpm * (1 + 0.004 * sway), t, 0.03);
     load = Math.max(0, load + 0.04 * sway);
-    e.load.setTargetAtTime(Math.min(1, load), t, 0.03);
+    e.load?.setTargetAtTime(Math.min(1, load), t, 0.03);
     const rev = rpm / DRIVETRAINS[e.id].redline;
     e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.05);
     e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.05);

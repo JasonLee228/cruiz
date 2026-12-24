@@ -13,6 +13,7 @@ import { loadCarId, mountCarPicker } from './ui/carPicker';
 import { watchForUpdate } from './ui/updateToast';
 import { createPost } from './post';
 import { Quality } from './quality';
+import { mapAt, mapStart, type MapId } from './world/path';
 import { Sound } from './audio';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -146,6 +147,42 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') setGarageOpen(false);
 });
 
+// 맵 바꾸기: 화면을 잠깐 가리고 그 맵이 시작하는 곳으로 옮긴다. 그대로 달리면 두 맵이 번갈아 이어진다.
+const MAP_NAME = { coast: '해안도로', city: '도시고속도로' } as const;
+const mapCover = document.getElementById('map-cover')!;
+const mapIcon = document.querySelector('#btn-map use')!;
+let shownMap: MapId | '' = '';
+/** 맵을 바꾸며 건너뛴 거리. 계기판 주행 거리에서 뺀다. */
+let skipped = 0;
+/** 옮겨 가는 중: 가리는 중(covering) → 새 자리를 만드는 중(building) */
+let moving: 'covering' | 'building' | null = null;
+function syncMap(map = mapAt(car.z)): void {
+  if (map === shownMap) return;
+  shownMap = map;
+  document.querySelectorAll<HTMLElement>('[data-map-set]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mapSet === map)));
+  mapIcon.setAttribute('href', `#icon-${map}`);
+}
+function changeMap(map: MapId): void {
+  if (moving || map === mapAt(car.z)) return;
+  moving = 'covering';
+  syncMap(map);
+  mapCover.textContent = MAP_NAME[map];
+  mapCover.classList.add('on');
+  setTimeout(() => {
+    const to = mapStart(map, car.z);
+    skipped += to - car.distance;
+    car.distance = to;
+    world.clear();
+    moving = 'building';
+  }, 300); // style.css의 #map-cover 전환 시간
+}
+const otherMap = (): MapId => (mapAt(car.z) === 'city' ? 'coast' : 'city');
+document.querySelectorAll<HTMLElement>('[data-map-set]').forEach((b) => b.addEventListener('click', () => changeMap(b.dataset.mapSet as MapId)));
+document.getElementById('btn-map')!.addEventListener('click', () => changeMap(otherMap()));
+window.addEventListener('keydown', (e) => {
+  if (!e.repeat && e.key.toLowerCase() === 'n') changeMap(otherMap());
+});
+
 input.onToggleCamera = () => rig.next();
 const manualBtn = document.getElementById('btn-manual')!;
 function syncMode(): void {
@@ -258,8 +295,17 @@ function frame(): void {
   elapsed += dt;
 
   if (started) input.update();
-  car.update(dt, input.state);
-  world.update(car.z);
+  if (moving === 'building') {
+    car.update(0, input.state); // 새 자리가 다 만들어질 때까지 속도를 지킨 채 기다린다
+    if (world.fill(car.z)) {
+      moving = null;
+      mapCover.classList.remove('on');
+    }
+  } else {
+    car.update(dt, input.state);
+    world.update(car.z);
+  }
+  if (!moving) syncMap();
   sky.update(dt, car.object.position);
   landmarks.update(car.z, sky.night);
   syncTheme();
@@ -274,7 +320,7 @@ function frame(): void {
   const rev = (100 - Math.min(car.gearbox.rev, 1) * 100).toFixed(0);
   if (rev !== shownRev) hudRev.style.strokeDashoffset = shownRev = rev;
   setText(hudGearUnit, ['▼', '단', '▲'][car.gearbox.recent + 1]);
-  setText(hudDistance, (car.distance / 1000).toFixed(1));
+  setText(hudDistance, ((car.distance - skipped) / 1000).toFixed(1));
 
   post.setNight(sky.night);
   setNightLights(sky.night);

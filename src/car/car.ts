@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RAIL_LATERAL, ROAD_HALF_WIDTH, roadDX, roadDY, roadX, roadY } from '../world/path';
+import { inCity, railAt, roadDX, roadDY, roadHalf, roadX, roadY, wideAt } from '../world/path';
 import type { InputState } from '../input';
 import { DRIVETRAINS, Gearbox } from './gearbox';
 import { buildCar, getSpec, type CarModel, type CarSpec, type Cockpit } from './models';
@@ -9,8 +9,9 @@ const STEER_RATE = 0.55;
 const MANUAL_CURVATURE = 0.03;
 /** 매뉴얼: 도로 방향과 차 방향이 벌어질 수 있는 최대 각도 (rad) */
 const MAX_HEADING = 0.5;
-/** 오토: 두 차선의 중앙 (도로 중심에서 옆으로). +는 오른쪽 차선. */
+/** 오토: 차선의 중앙 (도로 중심에서 옆으로). +는 오른쪽 차선. */
 const LANE = 1.9;
+const CITY_LANES = [-5.4, -1.8, 1.8, 5.4];
 /** 오토: 차선을 옮기는 데 걸리는 시간 (s) */
 const LANE_CHANGE_TIME = 3.5;
 /** 오토: 이보다 느리면 차선을 바꾸지 않는다 (m/s) */
@@ -144,7 +145,7 @@ export class Car {
     this.wasAuto = auto;
     this.steer = THREE.MathUtils.damp(this.steer, steerInput, 8, dt);
 
-    const offRoad = Math.abs(this.lateral) > ROAD_HALF_WIDTH - 0.8;
+    const offRoad = !inCity(this.z) && Math.abs(this.lateral) > roadHalf(this.z) - 0.8;
     const limit = offRoad ? 14 : this.maxSpeed;
     const pedal = input.throttle > 0 && this.speed > limit ? 0 : input.throttle;
     const goal = pedal > 0 ? limit : Math.min(this.targetSpeed, limit);
@@ -163,7 +164,7 @@ export class Car {
     this.lateral -= Math.sin(this.heading) * this.speed * dt;
     // 가드레일: 차체 옆면이 레일에 닿으면 더 나가지 못하고, 레일을 긁는 동안 속도가 줄어든다.
     // 차가 조향으로 살짝 틀어지는 만큼(앞 모서리)과 여유를 빼 차체가 레일을 뚫고 보이지 않게 한다.
-    const edge = RAIL_LATERAL - this.halfWidth - 0.35;
+    const edge = railAt(this.z) - this.halfWidth - 0.35;
     if (Math.abs(this.lateral) > edge) {
       this.lateral = Math.sign(this.lateral) * edge;
       this.speed = THREE.MathUtils.damp(this.speed, Math.min(this.speed, 10), 1.5, dt);
@@ -171,7 +172,15 @@ export class Car {
       if (Math.sign(-this.heading) === Math.sign(this.lateral)) this.heading = THREE.MathUtils.damp(this.heading, 0, 6, dt);
     }
 
+    const half = roadHalf(this.z);
     this.distance += this.speed * Math.cos(this.heading) * dt;
+    // 4차로가 2차로로 좁아지는 곳에서는 차로를 따라 함께 가운데로 모인다. 매뉴얼은 직접 피해야 한다.
+    if (!manual && roadHalf(this.z) < half) {
+      const k = roadHalf(this.z) / half;
+      this.lateral *= k;
+      this.lane.from *= k;
+      this.lane.to *= k;
+    }
     // 도로가 휜 만큼 도로 기준 방향이 바뀐다 (차의 실제 방향은 그대로).
     if (manual) this.heading -= roadYaw(this.z) - yaw0;
     this.place();
@@ -223,7 +232,7 @@ export class Car {
     if (entered) {
       // 다른 모드에서 넘어오면 가까운 차선으로 천천히 들어간다.
       lane.from = this.lateral;
-      lane.to = this.lateral < 0 ? -LANE : LANE;
+      lane.to = this.lanes().reduce((a, b) => (Math.abs(b - this.lateral) < Math.abs(a - this.lateral) ? b : a));
       lane.t = 0;
       lane.wait = 8 + Math.random() * 12;
     }
@@ -231,7 +240,8 @@ export class Car {
       lane.wait -= dt;
       if (this.autoPace && lane.wait <= 0 && this.speed > LANE_CHANGE_MIN_SPEED) {
         lane.from = lane.to;
-        lane.to = -lane.to;
+        const next = this.lanes().filter((x) => Math.abs(x - lane.to) > 1 && Math.abs(x - lane.to) < 5);
+        lane.to = next[Math.floor(Math.random() * next.length)];
         lane.t = 0;
         // 오른쪽 차선에서는 12~35초, 왼쪽 차선에서는 5~12초 머문다.
         lane.wait = lane.to > 0 ? 12 + Math.random() * 23 : 5 + Math.random() * 7;
@@ -244,6 +254,11 @@ export class Car {
     const rate = ((lane.to - lane.from) * 6 * lane.t * (1 - lane.t)) / LANE_CHANGE_TIME;
     const gain = STEER_RATE * Math.max(Math.min(this.speed, 20), 1) * 0.35;
     return THREE.MathUtils.clamp(rate / gain + (target - this.lateral) * 0.8, -1, 1);
+  }
+
+  /** 지금 달릴 수 있는 차선들의 중앙 */
+  private lanes(): number[] {
+    return wideAt(this.z) === 1 ? CITY_LANES : [-LANE, LANE];
   }
 
   private place(): void {

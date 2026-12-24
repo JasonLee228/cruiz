@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BuildingBuilder, buildingMaterial, ROOF_COLORS, WALL_COLORS } from './buildings';
 import { groundMaterial } from './ground';
-import { FIRST, roadDX, roadX, roadY, SECTION, TUNNEL_HALF, waterY } from './path';
+import { roadPoint } from './along';
+import { FIRST, roadDX, roadX, ROUTE, SECTION, TUNNEL_HALF, waterY } from './path';
 import { buildPlants, type Plant, type PlantKind } from './plants';
 import { reflect } from './light';
 import { advance, type Steps } from './steps';
@@ -16,8 +17,7 @@ import { mulberry32, noise2 } from './random';
  */
 const AHEAD = 1500;
 const BEHIND = 500;
-type Kind = 'harbor' | 'bay' | 'tunnel';
-const KINDS: Kind[] = ['harbor', 'bay', 'tunnel'];
+type Kind = NonNullable<(typeof ROUTE)[number]>;
 
 // 멀리 있는 랜드마크는 안개를 덜 받게 한다. 그렇지 않으면 500m만 넘어도 하늘색에 묻혀 사라진다.
 const FOG = 0.6;
@@ -363,13 +363,6 @@ function* buildCity(group: THREE.Group, anchor: number, rand: () => number): Ste
   yield* addMeshes(group, [[solid, paintMaterial], [beacon, beaconMaterial]], city);
 }
 
-/** 도로 중심에서 옆으로 lateral, 위로 lift 만큼 떨어진 점 (chunks.ts 의 roadPoint 와 같다) */
-function roadPoint(z: number, lateral: number, lift: number, out = new THREE.Vector3()): THREE.Vector3 {
-  const dx = roadDX(z);
-  const len = Math.hypot(dx, 1);
-  return out.set(roadX(z) + lateral / len, roadY(z) + lift, z - (dx / len) * lateral);
-}
-
 /** 도로를 덮는 산을 뚫고 지나가는 터널. 콘크리트 갱문, 타일 벽, 천장 조명. */
 function* buildTunnel(group: THREE.Group, anchor: number, rand: () => number): Steps {
   const z0 = anchor + TUNNEL_HALF;
@@ -522,7 +515,8 @@ const PARTS: Record<Kind, Part[]> = {
 };
 
 function* buildSection(group: THREE.Group, s: number): Steps {
-  const parts = PARTS[Landmarks.kindAt(s)];
+  const kind = Landmarks.kindAt(s);
+  const parts = kind ? PARTS[kind] : []; // 도시 한복판은 건물(city.ts)만으로 채운다
   for (let i = 0; i < parts.length; i++) yield* parts[i](group, Landmarks.anchorOf(s), mulberry32(s * 7919 + i * 31 + 101));
 }
 
@@ -536,8 +530,8 @@ export class Landmarks {
 
   constructor(private scene: THREE.Scene) {}
 
-  static kindAt(section: number): Kind {
-    return KINDS[((section % KINDS.length) + KINDS.length) % KINDS.length];
+  static kindAt(section: number): Kind | null {
+    return ROUTE[((section % ROUTE.length) + ROUTE.length) % ROUTE.length];
   }
 
   static anchorOf(section: number): number {
@@ -547,7 +541,7 @@ export class Landmarks {
   /** 랜드마크를 종류별로 하나씩 만들어 준다. 출발 전에 한 번 그려 셰이더와 텍스처를 준비하는 데 쓴다. */
   static samples(): THREE.Group {
     const group = new THREE.Group();
-    KINDS.forEach((_, s) => advance(buildSection(group, s), Infinity));
+    for (const kind of ['harbor', 'bay', 'tunnel'] as const) advance(buildSection(group, ROUTE.indexOf(kind)), Infinity);
     return group;
   }
 

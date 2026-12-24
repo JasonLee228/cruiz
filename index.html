@@ -20,6 +20,13 @@
           <button type="button" class="nav-link" data-theme-set="sunset"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sunset" /></svg>Sunset</button>
           <button type="button" class="nav-link" data-theme-set="night"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-night" /></svg>Night</button>
         </div>
+        <div class="phases" role="group" aria-label="맵">
+          <button type="button" class="nav-link" data-map-set="coast" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-coast" /></svg>Coast</button>
+          <button type="button" class="nav-link" data-map-set="city" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-city" /></svg>City</button>
+        </div>
+        <button type="button" id="btn-map" class="icon-btn" aria-label="맵 바꾸기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-coast" /></svg>
+        </button>
         <button type="button" id="btn-phase" class="icon-btn" aria-label="시간대 바꾸기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-day" /></svg>
         </button>
@@ -38,12 +45,15 @@
           <li><kbd>M</kbd> 매뉴얼 (차선 유지 끄기)</li>
           <li><kbd>C</kbd> 카메라</li>
           <li><kbd>V</kbd> 차 바꾸기</li>
+          <li><kbd>N</kbd> 맵 바꾸기</li>
         </ul>
         <p class="touch-hint">화면 왼쪽/오른쪽을 눌러 핸들을 돌리고, 오른쪽 아래 페달로 속도를 바꿔요. MANUAL을 켜면 차선 유지가 꺼져 굽이마다 직접 핸들을 돌려야 해요</p>
         <label class="toggle"><input type="checkbox" id="opt-fps" /> FPS 표시</label>
       </div>
       <div id="fps" hidden></div>
     </header>
+
+    <div id="map-cover" role="status"></div>
 
     <div id="update-toast" role="status" hidden>
       <p><strong>새 버전이 나왔어요</strong><span>새로고침하면 처음 화면에서 다시 시작해요</span></p>
@@ -81,6 +91,8 @@
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="icon-day" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
       <symbol id="icon-sunset" viewBox="0 0 24 24"><path fill="currentColor" d="M6.5 16a5.5 5.5 0 0 1 11 0z"/><path d="M3 19.5h18M12 5v2.5M5.2 8.7l1.6 1.6M18.8 8.7l-1.6 1.6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="icon-coast" viewBox="0 0 24 24"><path fill="currentColor" d="M3 13.5L9 5l3.6 5L14.5 8l5 5.5z"/><path d="M3 17.5c1.5-1.3 3-1.3 4.5 0s3 1.3 4.5 0 3-1.3 4.5 0 3 1.3 4.5 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="icon-city" viewBox="0 0 24 24"><path fill="currentColor" d="M3 20V10h5v10zM9.5 20V4h5.5v16zM16.5 20v-8H21v8z"/></symbol>
       <symbol id="icon-night" viewBox="0 0 24 24"><path fill="currentColor" d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
     </svg>
 

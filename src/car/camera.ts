@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { RAIL_LATERAL } from '../world/path';
+import { railAt } from '../world/path';
 import type { Car } from './car';
 
 type Mode = 'chase' | 'cockpit' | 'cinematic';
@@ -83,8 +83,8 @@ export class CameraRig {
       return;
     }
     if (this.mode !== 'cinematic') {
-      this.minX = -RAIL_LATERAL + RAIL_MARGIN - car.lateral;
-      this.maxX = RAIL_LATERAL - RAIL_MARGIN - car.lateral;
+      this.minX = -railAt(car.z) + RAIL_MARGIN - car.lateral;
+      this.maxX = railAt(car.z) - RAIL_MARGIN - car.lateral;
     }
     this.yawTarget = this.mode === 'cinematic' ? car.yaw - car.heading : car.yaw;
     if (this.mode === 'chase') {
@@ -195,7 +195,7 @@ export class CameraRig {
     const along = THREE.MathUtils.lerp(dist * Math.sin(swing), -dist * 0.8, 1 - Math.abs(this.sideSmooth));
     // 지금 카메라가 있는 쪽의 가드레일까지 남은 거리
     const sgn = this.sideSmooth >= 0 ? 1 : -1;
-    const edge = RAIL_LATERAL - RAIL_MARGIN - 0.5 * MAX_CURVATURE * along * along;
+    const edge = railAt(car.z) - RAIL_MARGIN - 0.5 * MAX_CURVATURE * along * along;
     this.minX = Math.min(0, -edge - car.lateral);
     this.maxX = Math.max(0, edge - car.lateral);
     const room = sgn > 0 ? this.maxX : -this.minX;

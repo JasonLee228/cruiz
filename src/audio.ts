@@ -257,8 +257,9 @@ export class Sound {
     if (t < this.nextUpdate) return;
     this.nextUpdate = t + 0.03;
     if (this.engine) this.updateEngine(this.engine, t, gearbox);
-    const s = Math.min(speed / 33, 1.2);
-    this.windGain.gain.setTargetAtTime(s * s * 0.2, t, 0.3);
+    const s = Math.min(speed / 33, 3);
+    // 140km/h까지는 빠르게, 그 위로는 엔진 소리를 덮지 않게 천천히 커진다
+    this.windGain.gain.setTargetAtTime(s < 1.2 ? s * s * 0.2 : 0.29 + (s - 1.2) * 0.09, t, 0.3);
     this.windFilter.frequency.setTargetAtTime(250 + s * 900, t, 0.3);
     // 밤에는 파도를 조금 더 또렷하게 (주변이 조용해진 느낌).
     this.waveGain.gain.setTargetAtTime(0.04 + night * 0.02, t, 1);

@@ -7,6 +7,11 @@ import { buildCar, getSpec, type CarModel, type CarSpec, type Cockpit } from './
 const STEER_RATE = 0.55;
 /** 매뉴얼: 핸들을 끝까지 돌렸을 때의 회전 곡률 (1/m). 도로의 가장 급한 굽이(약 0.015)의 두 배 정도. */
 const MANUAL_CURVATURE = 0.03;
+/** 매뉴얼: 핸들로 낼 수 있는 가장 큰 옆 가속도 (m/s²). 180km/h를 넘으면 핸들이 점점 무뎌져 고속에서 차가 휙 돌지 않는다. */
+const MANUAL_GRIP = 75;
+/** 오토: 굽이에서 편하게 느끼는 옆 가속도, 굽이 앞에서 줄이는 감속도 (m/s²) */
+const AUTO_CORNER = 7;
+const AUTO_BRAKE = 3;
 /** 매뉴얼: 도로 방향과 차 방향이 벌어질 수 있는 최대 각도 (rad) */
 const MAX_HEADING = 0.5;
 /** 오토: 두 차선의 중앙 (도로 중심에서 옆으로). +는 오른쪽 차선. */
@@ -153,7 +158,8 @@ export class Car {
     const yaw0 = roadYaw(this.z);
     if (manual) {
       // 매뉴얼: 차는 제 방향으로 곧게 달린다. 도로가 휘면 그만큼 도로와 어긋나므로 직접 핸들을 돌려야 한다.
-      this.heading -= this.steer * MANUAL_CURVATURE * this.speed * dt;
+      const curvature = Math.min(MANUAL_CURVATURE, MANUAL_GRIP / Math.max(this.speed, 1) ** 2);
+      this.heading -= this.steer * curvature * this.speed * dt;
       this.heading = THREE.MathUtils.clamp(this.heading, -MAX_HEADING, MAX_HEADING);
     } else {
       // 오토·어시스트: 차가 도로 굽이를 따라간다. 조향은 속도에 비례해 옆으로 이동한다.
@@ -204,11 +210,16 @@ export class Car {
       p.wait = 9 + Math.random() * 12;
       p.mood = p.mood > 0.7 ? 0.5 + Math.random() * 0.15 : 0.78 + Math.random() * 0.17;
     }
-    let curve = 0;
-    for (let d = 10; d <= 70; d += 20) {
-      curve = Math.max(curve, Math.abs(roadYaw(this.z - d - 10) - roadYaw(this.z - d + 10)) / 20);
+    // 지금 속도로 멈출 수 있는 거리까지 내다보고, 굽이마다 그 앞에서 다 줄일 수 있는 속도로 맞춘다
+    let goal = this.maxSpeed * p.mood;
+    const far = 40 + this.speed ** 2 / (2 * AUTO_BRAKE);
+    let yaw = roadYaw(this.z);
+    for (let d = 20; d <= far; d += 20) {
+      const next = roadYaw(this.z - d);
+      const curve = Math.max(Math.abs(next - yaw) / 20, 1e-4);
+      goal = Math.min(goal, Math.sqrt(AUTO_CORNER / curve + 2 * AUTO_BRAKE * (d - 20)));
+      yaw = next;
     }
-    const goal = Math.min(this.maxSpeed * p.mood, Math.sqrt(3.5 / Math.max(curve, 1e-4)));
     // 목표를 지금 속도 가까이 두고 움직여야 가속이 부드럽다
     const from = THREE.MathUtils.clamp(this.targetSpeed, this.speed - 3, this.speed + 4);
     this.targetSpeed = from + THREE.MathUtils.clamp(goal - from, -4 * dt, 5 * dt);

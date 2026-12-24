@@ -16,7 +16,7 @@ for (const id of Object.keys(DRIVETRAINS) as CarId[]) {
     const key = t < 30 || (t >= 55 && t < 60) ? 1 : t >= 70 ? -1 : 0;
     const target = key > 0 ? d.max : key < 0 ? speed : t < 42 ? 22 : t < 55 ? 12 : 25;
     const next = box.drive(dt, speed, key, target < 0.5 ? 0 : target, 0.03 * Math.sin(t / 3));
-    assert(Math.abs(next - speed) / dt < 11, `${id} ${t.toFixed(1)}초 가속도 ${(next - speed) / dt}`);
+    assert(Math.abs(next - speed) / dt < 14, `${id} ${t.toFixed(1)}초 가속도 ${(next - speed) / dt}`);
     speed = next;
     fastest = Math.max(fastest, speed);
     assert(box.rpm <= d.redline + 1 && box.rpm >= d.idle * 0.99, `${id} 회전수 ${box.rpm}`);

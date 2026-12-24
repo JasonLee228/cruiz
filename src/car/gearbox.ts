@@ -20,18 +20,19 @@ interface Drivetrain {
 
 export const DRIVETRAINS: Record<CarId, Drivetrain> = {
   // 회전수 범위는 녹음에 담긴 범위에 맞춘다. 녹음을 크게 늘이거나 줄여 재생하면 전자음처럼 들린다.
-  classic: { idle: 1500, redline: 3600, tops: [13, 21, 30, 42], accel: 11, grip: 5.5, shift: 0.5, max: 37 },
-  hatch: { idle: 800, redline: 6600, tops: [11, 18, 26, 34, 43, 52], accel: 14, grip: 6, shift: 0.35, max: 40 },
-  sports: { idle: 700, redline: 3500, tops: [19, 29, 42, 56, 70], accel: 16, grip: 8.5, shift: 0.35, max: 50 },
-  suv: { idle: 650, redline: 3200, tops: [10, 17, 25, 33, 42], accel: 12, grip: 5.5, shift: 0.5, max: 33 },
-  van: { idle: 1350, redline: 3900, tops: [11, 18, 27, 37], accel: 10, grip: 4.8, shift: 0.55, max: 29 },
+  // 최고 속도: Classic 180, Hatchback 250, Sports 350, SUV 210, Retro Van 150km/h
+  classic: { idle: 1500, redline: 3600, tops: [16, 26, 39, 56], accel: 12, grip: 6, shift: 0.5, max: 50 },
+  hatch: { idle: 800, redline: 6600, tops: [13, 21, 31, 42, 54, 66, 78], accel: 17, grip: 7, shift: 0.3, max: 69.5 },
+  sports: { idle: 700, redline: 3500, tops: [21, 31, 42, 54, 67, 81, 95, 110], accel: 26, grip: 9.5, shift: 0.25, max: 97.3 },
+  suv: { idle: 650, redline: 3200, tops: [12, 20, 30, 41, 53, 66], accel: 15, grip: 6, shift: 0.45, max: 58.4 },
+  van: { idle: 1350, redline: 3900, tops: [13, 22, 33, 47], accel: 11, grip: 5, shift: 0.55, max: 41.7 },
 };
 
 const GRAVITY = 9.8;
 /** 구름저항 (m/s²) */
 const ROLLING = 0.15;
 /** 브레이크를 끝까지 밟았을 때의 감속도 (m/s²) */
-const BRAKES = 7.5;
+const BRAKES = 9;
 /** 크루즈로 속도를 줄일 때의 감속도 한계 (m/s²) */
 const GENTLE = 4;
 
@@ -161,7 +162,7 @@ export class Gearbox {
     this.coasting = wanted < -0.5 || key < 0 ? 0 : this.coasting + dt;
     this.since += dt;
     if (this.shifting < 1) this.shifting = Math.min(1, this.shifting + dt / this.d.shift);
-    else this.decide(speed, this.brake > 0.1);
+    else this.decide(speed, this.brake > 0.35);
 
     const engine = (this.throttle * (pull + hold) - hold) * this.engaged;
     const next = speed + (engine - resist - this.brake * BRAKES) * dt;
@@ -182,8 +183,9 @@ export class Gearbox {
       const lower = this.rpmAt(speed, this.gear - 1);
       // 브레이크를 밟으면 엔진 브레이크가 걸리도록 회전수를 살려 가며 한 단씩 내린다
       const line = braking ? Math.max(this.downLine(), redline * 0.42) : this.downLine();
-      // 깊게 밟았는데 아랫단에서 힘이 더 나면 내린다 (킥다운)
-      const kickdown = this.pedal > 0.8 && lower < redline * 0.66;
+      // 깊게 밟았고 아랫단에서 2초 넘게 더 끌 수 있으면 내린다 (킥다운)
+      const room = tops[this.gear - 2] * 0.93 - speed;
+      const kickdown = this.pedal > 0.8 && room > 2 * this.full(this.gear - 1, lower);
       if ((now < line || kickdown) && lower < redline * 0.85 && ready(-1)) this.change(-1);
     }
   }

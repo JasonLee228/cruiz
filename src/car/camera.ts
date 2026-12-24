@@ -88,8 +88,8 @@ export class CameraRig {
     }
     this.yawTarget = this.mode === 'cinematic' ? car.yaw - car.heading : car.yaw;
     if (this.mode === 'chase') {
-      // 속도감: 빠를수록 뒤로 물러나고(158km/h에서 약 16m) 시야각이 넓어진다.
-      this.desired.set(0, 2.35, -(5.7 + car.speed * 0.23));
+      // 속도감: 빠를수록 뒤로 물러나고(158km/h에서 약 16m) 시야각이 넓어진다. 그 위로는 시야각만 넓히고, 차가 작아지지 않게 그만큼 다가간다.
+      this.desired.set(0, 2.35, -(5.7 + Math.min(car.speed, 44) * 0.23 - Math.max(car.speed - 44, 0) * 0.05));
       this.desiredLook.set(0, 1.0, 8);
       if (this.intro < 1) this.showcase(dt, elapsed);
     } else {
@@ -101,7 +101,7 @@ export class CameraRig {
       this.lookOffset.copy(this.desiredLook);
     } else {
       // 시네마틱은 도로 방향을 그대로 따른다. 늦게 돌면 굽이에서 옆 거리가 틀어져 가드레일 밖으로 나간다.
-      this.camYaw = this.mode === 'cinematic' ? this.yawTarget : THREE.MathUtils.damp(this.camYaw, this.yawTarget, 4, dt);
+      this.camYaw = this.mode === 'cinematic' ? this.yawTarget : THREE.MathUtils.damp(this.camYaw, this.yawTarget, 4 * Math.max(1, car.speed / 44), dt);
       this.offset.lerp(this.desired, 1 - Math.exp(-dt * 4));
       this.lookOffset.lerp(this.desiredLook, 1 - Math.exp(-dt * 8));
     }
@@ -109,7 +109,7 @@ export class CameraRig {
     this.offset.x = THREE.MathUtils.clamp(this.offset.x, this.minX, this.maxX);
     this.first = false;
 
-    if (this.intro >= 1) this.setFov(this.mode === 'chase' ? BASE_FOV + Math.min(car.speed / 44, 1) * 8 : BASE_FOV, dt);
+    if (this.intro >= 1) this.setFov(this.mode === 'chase' ? BASE_FOV + Math.min(car.speed / 44, 2.2) * 8 : BASE_FOV, dt);
 
     // 차 기준 좌표 → 월드. 차의 전방 = (-sin, 0, -cos), 오른쪽 = (cos, 0, -sin)
     const sin = Math.sin(this.camYaw);
@@ -157,7 +157,7 @@ export class CameraRig {
   private updateCockpit(dt: number, car: Car, elapsed: number): void {
     // 세로 화면은 가로 시야가 좁아 핸들만 보이므로 세로 시야각을 넓힌다.
     const portrait = THREE.MathUtils.clamp((1.2 - this.camera.aspect) / 0.7, 0, 1);
-    const speedT = Math.min(car.speed / 44, 1);
+    const speedT = Math.min(car.speed / 44, 1.2);
     this.setFov(COCKPIT_FOV + speedT * COCKPIT_FOV_GAIN + portrait * 4, dt);
     this.glance = this.first ? 0 : THREE.MathUtils.damp(this.glance, car.wheelTurn * 0.12, 3, dt);
     this.first = false;

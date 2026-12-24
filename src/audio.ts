@@ -2,7 +2,7 @@
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 첫 클릭·터치·키 입력에서 켠다.
 
 import type { CarId, CarSpec } from './car/models';
-import { DRIVETRAINS } from './car/gearbox';
+import { DRIVETRAINS, type Gearbox } from './car/gearbox';
 import engineCycles from './engineCycles.json';
 import tapeUrl from './engineTape.js?url&no-inline';
 
@@ -31,6 +31,7 @@ interface Engine {
   id: CarId;
   node: AudioWorkletNode;
   rpm: AudioParam;
+  aim: AudioParam;
   load: AudioParam;
   filter: BiquadFilterNode;
   out: GainNode;
@@ -228,9 +229,10 @@ export class Sound {
     });
     const node = new AudioWorkletNode(ctx, 'engine-tape', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks } });
     const rpm = node.parameters.get('rpm')!;
-    rpm.value = DRIVETRAINS[id].idle;
+    const aim = node.parameters.get('aim')!;
+    rpm.value = aim.value = DRIVETRAINS[id].idle;
     node.connect(filter);
-    this.engine = { id, node, rpm, load: node.parameters.get('load')!, filter, out };
+    this.engine = { id, node, rpm, aim, load: node.parameters.get('load')!, filter, out };
   }
 
   private stopEngine(): void {
@@ -247,13 +249,13 @@ export class Sound {
   }
 
   /** 매 프레임 불러도 된다. 실제 갱신은 0.03초마다 한다. */
-  update(speed: number, rpm: number, load: number, night: number): void {
+  update(speed: number, gearbox: Gearbox, night: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.enabled || ctx.state !== 'running') return;
     const t = ctx.currentTime;
     if (t < this.nextUpdate) return;
     this.nextUpdate = t + 0.03;
-    if (this.engine) this.updateEngine(this.engine, t, rpm, load);
+    if (this.engine) this.updateEngine(this.engine, t, gearbox);
     const s = Math.min(speed / 33, 1.2);
     this.windGain.gain.setTargetAtTime(s * s * 0.2, t, 0.3);
     this.windFilter.frequency.setTargetAtTime(250 + s * 900, t, 0.3);
@@ -261,15 +263,17 @@ export class Sound {
     this.waveGain.gain.setTargetAtTime(0.04 + night * 0.02, t, 1);
   }
 
-  private updateEngine(e: Engine, t: number, rpm: number, load: number): void {
+  private updateEngine(e: Engine, t: number, { rpm, settled, throttle, load }: Gearbox): void {
     const tone = TONE[e.id];
     // 실제 엔진처럼 회전수와 힘이 조금씩 흔들린다. 일정하게 달려도 한 음으로 굳지 않는다.
     const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
     e.rpm.setTargetAtTime(rpm, t, 0.03);
+    // 재생할 곳은 변속이 끝난 뒤의 회전수와 페달로 고른다. 변속하는 동안 힘이 살짝 빠지는 것은 음량으로만 낸다.
+    e.aim.setValueAtTime(settled, t);
+    e.load.setTargetAtTime(throttle, t, 0.03);
     load = Math.max(0, load + 0.04 * sway);
-    e.load.setTargetAtTime(Math.min(1, load), t, 0.03);
     const rev = rpm / DRIVETRAINS[e.id].redline;
-    e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.05);
-    e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.05);
+    e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.1);
+    e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.1);
   }
 }

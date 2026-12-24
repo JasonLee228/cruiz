@@ -23,8 +23,6 @@ export interface CarSpec {
   glassView: ['top' | 'front', 'top' | 'rear'];
   wheel: { r: number; width: number; rim: number; style: Rim };
   trim: Trim;
-  /** 최고 속도(m/s) */
-  maxSpeed: number;
   /** 운전석 눈 위치: 앞뒤 z, 천장에서 내려온 거리 */
   seatZ: number;
   eyeDrop: number;
@@ -51,7 +49,7 @@ export const CARS: CarSpec[] = [
     glassView: ['top', 'top'],
     wheel: { r: 0.325, width: 0.185, rim: 0.205, style: 'cap' },
     trim: { dash: '#362e2a', panel: '#5a3520', seat: '#7a4a30', accent: '#c9a27c', retro: true },
-    maxSpeed: 33, seatZ: 0.14, eyeDrop: 0.18,
+    seatZ: 0.14, eyeDrop: 0.18,
   },
   {
     id: 'hatch', name: 'Hatchback', color: '#a3121a', metal: 0.35,
@@ -72,7 +70,7 @@ export const CARS: CarSpec[] = [
     glassView: ['top', 'rear'],
     wheel: { r: 0.33, width: 0.225, rim: 0.235, style: 'multi' },
     trim: { dash: '#2a2b2f', panel: '#23262b', seat: '#232326', accent: '#b3222a' },
-    maxSpeed: 33, seatZ: 0.2, eyeDrop: 0.18,
+    seatZ: 0.2, eyeDrop: 0.18,
   },
   {
     id: 'sports', name: 'Sports', color: '#e0a106', metal: 0.25,
@@ -93,7 +91,7 @@ export const CARS: CarSpec[] = [
     glassView: ['top', 'top'],
     wheel: { r: 0.335, width: 0.27, rim: 0.258, style: 'five' },
     trim: { dash: '#26272a', panel: '#2b2e33', seat: '#1d1d20', accent: '#d9a21a' },
-    maxSpeed: 44, seatZ: 0.42, eyeDrop: 0.15,
+    seatZ: 0.42, eyeDrop: 0.15,
   },
   {
     id: 'suv', name: 'SUV', color: '#a5492a', metal: 0.2,
@@ -114,7 +112,7 @@ export const CARS: CarSpec[] = [
     glassView: ['front', 'rear'],
     wheel: { r: 0.41, width: 0.265, rim: 0.225, style: 'offroad' },
     trim: { dash: '#322f2c', panel: '#3a3d3f', seat: '#5b4634', accent: '#c07b4f' },
-    maxSpeed: 28, seatZ: 0.02, eyeDrop: 0.18,
+    seatZ: 0.02, eyeDrop: 0.18,
   },
   {
     id: 'van', name: 'Retro Van', color: '#3f7fae', metal: 0, upper: '#e8e0cb',
@@ -135,7 +133,7 @@ export const CARS: CarSpec[] = [
     glassView: ['front', 'rear'],
     wheel: { r: 0.33, width: 0.19, rim: 0.205, style: 'cap' },
     trim: { dash: '#35556a', panel: '#d8cfb8', seat: '#8a7357', accent: '#e5dcc6', retro: true },
-    maxSpeed: 26, seatZ: -1.12, eyeDrop: 0.18,
+    seatZ: -1.12, eyeDrop: 0.18,
   },
 ];
 

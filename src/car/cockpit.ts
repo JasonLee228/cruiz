@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { reflect } from '../world/light';
+import { DRIVETRAINS } from './gearbox';
 import type { CarSpec } from './models';
 import { block, rod, spline, type Shell } from './shell';
 
@@ -358,7 +359,7 @@ export function buildCockpit(spec: CarSpec, s: Shell): Cockpit {
     for (let i = 0; i < 4; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
     return g;
   };
-  const dial = new THREE.MeshBasicMaterial({ map: gaugeTexture(!!trim.retro, Math.ceil((spec.maxSpeed * 3.6 + 30) / 40) * 40) });
+  const dial = new THREE.MeshBasicMaterial({ map: gaugeTexture(!!trim.retro, Math.ceil((DRIVETRAINS[spec.id].max * 3.6 + 30) / 40) * 40) });
   const gauges = new THREE.Mesh(quad(0.25, 0.129, 0, 0.5, 0.156, 0.844), dial);
   gauges.position.set(eye.x, gy, dashRear + 0.062);
   gauges.rotation.x = -0.2;

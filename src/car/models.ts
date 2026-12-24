@@ -19,6 +19,8 @@ export interface CarSpec {
   width: number;
   body: Body;
   cabin: Cabin;
+  /** 비치는 유리와 속이 파인 등·그릴로 만든 차. 면도 더 촘촘하다 */
+  clear?: true;
   /** 앞·뒤 유리 그림을 어느 쪽에서 투영할지. 누운 유리는 위에서, 선 유리는 앞뒤에서 */
   glassView: ['top' | 'front', 'top' | 'rear'];
   wheel: { r: number; width: number; rim: number; style: Rim };
@@ -55,7 +57,7 @@ export const CARS: CarSpec[] = [
   },
   {
     // 8세대 골프 GTI 오마주
-    id: 'hatch', name: 'Hatchback', color: '#b30d12', metal: 0.15,
+    id: 'hatch', name: 'Hatchback', color: '#9c0a0f', metal: 0.3, clear: true,
     length: 4.29, width: 1.79,
     body: {
       front: -2.14, rear: 2.14, width: 1.76, bottom: 0.19, mid: 0.52,
@@ -66,6 +68,8 @@ export const CARS: CarSpec[] = [
       side: [[0, 0.93], [0.12, 0.965], [0.35, 0.985], [0.6, 0.995], [0.74, 1], [0.8, 0.975], [1, 0.93]],
       shoulder: 0.84, square: 2.8, flare: 0.02, arch: 0.372, axles: [-1.29, 1.337], wheelR: 0.333,
       bulge: { x: 0.5, w: 0.13, h: 0.016 },
+      folds: [{ line: [[-1.75, 0.8], [0, 0.825], [1.95, 0.84]], depth: 0.016, fade: 0.2 }, { line: [[-1.0, 0.33], [0, 0.36], [1.05, 0.4]], depth: 0.016, fade: 0.14 }],
+      dents: [{ end: -1, at: [0.4, 0.6], r: [0.3, 0.06], depth: 0.012 }, { end: 1, at: [0, 0.72], r: [0.6, 0.1], depth: 0.012 }],
     },
     cabin: {
       line: [[-1.08, 0.94], [-0.68, 1.18], [-0.32, 1.36], [-0.08, 1.43], [0.2, 1.462], [0.6, 1.458], [1.05, 1.42], [1.48, 1.36], [1.64, 1.287], [1.84, 1.13], [2.0, 0.97]],
@@ -78,7 +82,7 @@ export const CARS: CarSpec[] = [
   },
   {
     // G82 세대 M4 오마주
-    id: 'sports', name: 'Sports', color: '#cfc80f', metal: 0.12,
+    id: 'sports', name: 'Sports', color: '#17734a', metal: 0.55, clear: true,
     length: 4.79, width: 1.93,
     body: {
       front: -2.4, rear: 2.39, width: 1.86, bottom: 0.15, mid: 0.46,
@@ -88,7 +92,9 @@ export const CARS: CarSpec[] = [
       tailLine: [[0.15, 0.17], [0.3, 0.08], [0.42, 0.03], [0.56, 0], [0.74, 0.045], [0.9, 0.05], [1.0, 0.01], [1.05, 0]],
       side: [[0, 0.93], [0.14, 0.96], [0.35, 0.96], [0.55, 0.975], [0.74, 0.99], [0.8, 0.965], [1, 0.9]],
       shoulder: 0.85, square: 2.6, flare: 0.045, crest: 0.025, arch: 0.385, axles: [-1.54, 1.317], wheelR: 0.345,
-      bulge: { x: 0.36, w: 0.1, h: 0.022 },
+      bulge: { x: 0.36, w: 0.1, h: 0.02 },
+      folds: [{ line: [[-1.25, 0.8], [0.3, 0.86], [2.1, 0.92]], depth: 0.014, fade: 0.18 }, { line: [[-1.15, 0.36], [-0.2, 0.42], [1.0, 0.56]], depth: 0.03, fade: 0.27 }],
+      dents: [{ end: -1, at: [0.62, 0.42], r: [0.2, 0.1], depth: 0.045 }, { end: -1, at: [0.21, 0.66], r: [0.15, 0.05], depth: -0.012 }, { end: 1, at: [0.75, 0.62], r: [0.16, 0.12], depth: 0.03 }],
     },
     cabin: {
       line: [[-0.86, 0.92], [-0.5, 1.13], [-0.2, 1.29], [0.0, 1.355], [0.22, 1.388], [0.5, 1.385], [0.85, 1.335], [1.2, 1.245], [1.55, 1.13], [1.95, 0.98]],
@@ -96,7 +102,7 @@ export const CARS: CarSpec[] = [
     },
     glassView: ['top', 'top'],
     wheel: { r: 0.345, width: 0.28, rim: 0.265, style: 'star' },
-    trim: { dash: '#26272a', panel: '#2b2e33', seat: '#1d1d20', accent: '#cfc80f' },
+    trim: { dash: '#26272a', panel: '#2b2e33', seat: '#1d1d20', accent: '#2f8f63' },
     maxSpeed: 44, seatZ: 0.42, eyeDrop: 0.15,
   },
   {
@@ -181,18 +187,21 @@ function contactShadow(spec: CarSpec): THREE.Mesh {
 export function buildCar(spec: CarSpec): CarModel {
   const root = new THREE.Group();
   const glow = { value: 0 };
-  const { body, wheel, material, shell, lampY } = buildExterior(spec, glow);
-  const mesh = new THREE.Mesh(body, material);
+  const { body, wheel, materials, inside, shell, lampY } = buildExterior(spec, glow);
+  const mesh = new THREE.Mesh(body, materials.body);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   const shade = contactShadow(spec);
   root.add(mesh, shade);
+  // 유리 너머로 보이는 것: 차체 안쪽 면, 좌석, 그 앞의 유리. 운전석 뷰에는 따로 만든 실내가 있어 숨긴다.
+  const through = inside ? [new THREE.Mesh(inside.hull, materials.back), new THREE.Mesh(inside.seats, materials.body), new THREE.Mesh(inside.glass, materials.glass)] : [];
+  if (through.length) root.add(...through);
 
   const wheels: THREE.Mesh[] = [];
   const { axles, width } = spec.body;
   const wx = width / 2 - spec.wheel.width / 2 - 0.012;
   for (const [x, z] of [[-wx, axles[0]], [wx, axles[0]], [-wx, axles[1]], [wx, axles[1]]]) {
-    const w = new THREE.Mesh(wheel, material);
+    const w = new THREE.Mesh(wheel, materials.body);
     w.position.set(x, spec.wheel.r, z);
     if (x < 0) w.scale.x = -1;
     w.castShadow = true;
@@ -208,7 +217,7 @@ export function buildCar(spec: CarSpec): CarModel {
   root.add(headlight, headlight.target);
 
   const cockpit = buildCockpit(spec, shell);
-  cockpit.hidden.push(shade, ...wheels);
+  cockpit.hidden.push(shade, ...wheels, ...through);
   root.add(cockpit.group);
 
   return { root, wheels, headlight, glow, wheelRadius: spec.wheel.r, cockpit };

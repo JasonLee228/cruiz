@@ -18,6 +18,8 @@ export const SWATCHES = {
   caliper: { c: '#a81414', r: 0.35 } as Finish, lamp: { c: '#fff6e2', r: 0.06, glow: 1 } as Finish,
   bowl: { c: '#c3c8cc', r: 0.16, m: 0.9 } as Finish, red: { c: '#8f0d0a', r: 0.08, glow: 0.75 } as Finish,
   amber: { c: '#b4540a', r: 0.1, glow: 0.12 } as Finish, cream: { c: '#e9e3d2', r: 0.35 } as Finish,
+  gloss: { c: '#0a0b0d', r: 0.16 } as Finish, drl: { c: '#f4f8ff', r: 0.1, glow: 1 } as Finish,
+  tail: { c: '#ff2413', r: 0.1, glow: 1 } as Finish, seat: { c: '#2b2b2f', r: 0.7 } as Finish,
   mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish,
 };
 export type Swatch = keyof typeof SWATCHES;
@@ -91,6 +93,16 @@ export class Paint {
 
   fill(p: Path2D, f: Finish): void { this.apply(f, (c) => c.fill(p)); }
   line(p: Path2D, width: number, f: Finish): void { this.apply(f, (c) => { c.lineWidth = width; c.stroke(p); }); }
+  /**
+   * 차체를 뚫는다. 0이면 구멍, 0과 1 사이면 그 진하기의 유리가 된다.
+   * 차체는 이 자리를 그리지 않고, 유리는 뒤에 따로 겹쳐 그린다 (Exterior.glass).
+   */
+  cut(q: Path2D, tint = '0,0,0', alpha = 0): void {
+    this.apply({ c: '#000', r: 0.04 }, (c) => {
+      if (c === this.color) { c.globalCompositeOperation = 'destination-out'; c.fill(q); c.globalCompositeOperation = 'source-over'; c.fillStyle = `rgba(${tint},${alpha})`; }
+      c.fill(q);
+    });
+  }
   /** 거칠기는 그대로 두고 색만 어둡게 덧칠한다 */
   shade(p: Path2D, c: string | CanvasGradient): void { this.color.fillStyle = c; this.color.fill(p); }
   /** 문틈·보닛 틈: 가는 어두운 홈 */
@@ -132,7 +144,8 @@ export class Paint {
     return [((this.swatches.indexOf(s) + 0.5) * CELL) / this.w, 1 - (CELL / 2) / this.hgt];
   }
 
-  material(glow: { value: number }): THREE.MeshPhysicalMaterial {
+  /** body 차체, glass 비치는 유리와 등 덮개, back 구멍과 유리 너머로 보이는 차체 안쪽 */
+  material(glow: { value: number }): { body: THREE.MeshPhysicalMaterial; glass: THREE.MeshPhysicalMaterial; back: THREE.MeshBasicMaterial } {
     const tex = (c: CanvasRenderingContext2D): THREE.CanvasTexture => {
       const t = new THREE.CanvasTexture(c.canvas);
       t.anisotropy = 8;
@@ -143,11 +156,11 @@ export class Paint {
     const map = tex(this.color);
     map.colorSpace = THREE.SRGBColorSpace;
     const surf = tex(this.surf);
-    const m = reflect(new THREE.MeshPhysicalMaterial({
-      map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
+    const body = reflect(new THREE.MeshPhysicalMaterial({
+      alphaTest: 0.9, map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
       roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.03, vertexColors: true,
     }));
-    m.onBeforeCompile = (s) => {
+    body.onBeforeCompile = (s) => {
       s.uniforms.glow = glow;
       s.fragmentShader = s.fragmentShader
         .replace('void main() {', 'uniform float glow;\nvoid main() {')
@@ -158,7 +171,15 @@ export class Paint {
         // 투명 도장막은 매끈한 면(도장·유리·크롬)에만 얹는다. 고무와 플라스틱은 무광으로 남긴다.
         .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);');
     };
-    return m;
+    const glass = reflect(new THREE.MeshPhysicalMaterial({ map, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, depthWrite: false }));
+    glass.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader
+        .replace('#include <map_fragment>', '#include <map_fragment>\nif (diffuseColor.a > 0.9 || diffuseColor.a < 0.05) discard;')
+        // 비스듬히 볼수록 하늘이 비쳐 속이 덜 보인다
+        .replace('#include <opaque_fragment>', 'diffuseColor.a = mix(diffuseColor.a, 1.0, pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0));\n#include <opaque_fragment>');
+    };
+    const back = new THREE.MeshBasicMaterial({ map, alphaTest: 0.9, color: '#0b0b0c', side: THREE.BackSide });
+    return { body, glass, back };
   }
 }
 

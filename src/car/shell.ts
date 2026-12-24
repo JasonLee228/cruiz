@@ -48,6 +48,10 @@ export interface Body {
   crest?: number;
   /** 보닛 위로 앞뒤로 달리는 한 쌍의 솟은 줄: 가운데에서 떨어진 거리, 폭, 높이 (m) */
   bulge?: { x: number; w: number; h: number };
+  /** 옆면의 접힌 선: [z, y] 점을 잇는 선 바로 아래가 depth만큼 파이고 fade 아래까지 서서히 돌아온다 (m) */
+  folds?: { line: Pt[]; depth: number; fade: number }[];
+  /** 앞(end -1)·뒤(1) 얼굴의 움푹한 곳: 가운데 (±x, y), 반지름, 깊이 (m). 깊이가 음수면 솟는다 */
+  dents?: { end: 1 | -1; at: Pt; r: Pt; depth: number }[];
   arch: number;
   axles: Pt;
   wheelR: number;
@@ -72,6 +76,7 @@ export class Shell {
   private noseLine: (y: number) => number;
   private tailLine: (y: number) => number;
   private line: THREE.Vector3[];
+  private folds: { y: (z: number) => number; from: number; to: number; depth: number; fade: number }[];
   readonly height: number;
 
   constructor(readonly b: Body, readonly c: Cabin) {
@@ -79,6 +84,7 @@ export class Shell {
     this.side = spline(b.side);
     this.noseLine = spline(b.noseLine);
     this.tailLine = spline(b.tailLine);
+    this.folds = (b.folds ?? []).map((f) => ({ ...f, y: spline(f.line), from: f.line[0][0], to: f.line[f.line.length - 1][0] }));
     this.line = new THREE.CatmullRomCurve3(c.line.map(([z, y]) => new THREE.Vector3(0, y, z)), false, 'centripetal').getSpacedPoints(200);
     this.height = Math.max(...this.line.map((p) => p.y));
   }
@@ -127,11 +133,22 @@ export class Shell {
       if (t <= 1) x += (b.flare * k * upper + lip) * (w * 2 / b.width);
       if (b.crest && t > 1) y += b.crest * Math.exp(-(((z - a) / 0.42) ** 2)) * Math.exp(-(((x / (w || 1) - 0.76) / 0.17) ** 2));
     }
+    if (t <= 1) for (const f of this.folds) {
+      const d = f.y(z) - y;
+      if (d <= 0 || d > f.fade) continue;
+      const ends = smoothstep(z, f.from, f.from + 0.35) * (1 - smoothstep(z, f.to - 0.35, f.to));
+      x -= f.depth * ends * smoothstep(d, 0, 0.055) * (1 - d / f.fade) ** 1.5;
+    }
     if (b.bulge && t > 1) y += b.bulge.h * Math.exp(-(((x - b.bulge.x) / b.bulge.w) ** 4)) * smoothstep(z, b.front + 0.02, b.front + 0.5) * (1 - smoothstep(z, b.axles[0] + 0.2, b.axles[0] + 0.75));
     const dz = this.noseLine(y) * smoothstep(z, b.front, b.front + 0.42);
     const nose = this.noseLine(y) - dz;
     const tail = this.tailLine(y) * smoothstep(z, b.rear - 0.42, b.rear);
-    return out.set(x, y, z + nose - tail);
+    let push = 0;
+    for (const { end, at, r, depth } of b.dents ?? []) {
+      const e = end < 0 ? z - b.front : b.rear - z;
+      if (e < 0.6) push -= end * depth * Math.exp(-(((x - at[0]) / r[0]) ** 2) - ((y - at[1]) / r[1]) ** 2) * (1 - smoothstep(e, 0.25, 0.6));
+    }
+    return out.set(x, y, z + nose - tail + push);
   }
 
   /** 캐빈 표면. s: 0 앞유리 밑 ~ 1 뒷유리 밑, t: 0~1 옆면, 1~2 지붕 모서리→가운데 */
@@ -360,7 +377,7 @@ export function rod(path: THREE.Vector3[], a: number, b = a, up = new THREE.Vect
   const w = seg + 1;
   for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < seg; j++) {
     const q = i * w + j;
-    idx.push(q, q + 1, q + w, q + 1, q + w + 1, q + w);
+    idx.push(q, q + w, q + 1, q + 1, q + w, q + w + 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

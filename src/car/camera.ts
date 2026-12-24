@@ -10,6 +10,11 @@ const BASE_FOV = 62;
 const COCKPIT_FOV = 66;
 const COCKPIT_FOV_GAIN = 14;
 
+/** 시작 화면 구도: 낮게 앉아 망원으로 차를 크게 잡는다. 화면이 세로면 더 넓게 본다. */
+const SHOW = { fov: 34, tallFov: 52, dist: 10.2, height: 1.25 };
+/** 출발할 때 차를 돌아 추적 카메라로 넘어가는 시간 (s) */
+const SWING = 2.4;
+
 /** 시네마틱 카메라가 가드레일 안쪽으로 남겨 두는 여유 (m) */
 const RAIL_MARGIN = 0.8;
 /** 도로의 가장 급한 굽이보다 조금 큰 곡률 (1/m). 차 앞뒤로 떨어진 만큼 도로가 휘는 폭을 여유에 더한다. */
@@ -41,12 +46,30 @@ export class CameraRig {
   private target = new THREE.Vector3();
   /** 운전석: 굽이 쪽으로 살짝 고개를 돌린 각도 */
   private glance = 0;
+  /** 시작 화면 → 추적 카메라로 넘어간 정도 0..1. begin()을 부르기 전에는 시작 화면에 머문다. */
+  private intro = 0;
+  private begun = false;
+  /** 시작 화면에서 차를 보는 각도 (차 정면이 0, 왼쪽이 음수, 뒤가 -PI). 시간대마다 해와 풍경이 좋은 쪽으로 옮겨 간다. */
+  private showAngle = -0.75;
+  showTarget = -0.75;
 
   constructor() {
     this.camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.1, 1500);
   }
 
+  /** 출발: 차를 돌아 뒤로 간다 */
+  begin(): void {
+    this.begun = true;
+  }
+
+  /** 추적 카메라로 완전히 넘어갔는지 */
+  get settled(): boolean {
+    return this.intro >= 1;
+  }
+
   next(): void {
+    this.intro = 1;
+    this.camera.clearViewOffset();
     this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
     this.first = true;
   }
@@ -60,14 +83,15 @@ export class CameraRig {
       return;
     }
     if (this.mode !== 'cinematic') {
-      this.minX = -Infinity;
-      this.maxX = Infinity;
+      this.minX = -RAIL_LATERAL + RAIL_MARGIN - car.lateral;
+      this.maxX = RAIL_LATERAL - RAIL_MARGIN - car.lateral;
     }
     this.yawTarget = this.mode === 'cinematic' ? car.yaw - car.heading : car.yaw;
     if (this.mode === 'chase') {
-      // 속도감: 빠를수록 뒤로 물러나고(158km/h에서 약 18m) 시야각이 넓어진다.
-      this.desired.set(0, 3.0, -(7.5 + car.speed * 0.24));
+      // 속도감: 빠를수록 뒤로 물러나고(158km/h에서 약 16m) 시야각이 넓어진다.
+      this.desired.set(0, 2.35, -(5.7 + car.speed * 0.23));
       this.desiredLook.set(0, 1.0, 8);
+      if (this.intro < 1) this.showcase(dt, elapsed);
     } else {
       this.cinematic(dt, car, elapsed);
     }
@@ -85,7 +109,7 @@ export class CameraRig {
     this.offset.x = THREE.MathUtils.clamp(this.offset.x, this.minX, this.maxX);
     this.first = false;
 
-    this.setFov(this.mode === 'chase' ? BASE_FOV + Math.min(car.speed / 44, 1) * 8 : BASE_FOV, dt);
+    if (this.intro >= 1) this.setFov(this.mode === 'chase' ? BASE_FOV + Math.min(car.speed / 44, 1) * 8 : BASE_FOV, dt);
 
     // 차 기준 좌표 → 월드. 차의 전방 = (-sin, 0, -cos), 오른쪽 = (cos, 0, -sin)
     const sin = Math.sin(this.camYaw);
@@ -95,6 +119,29 @@ export class CameraRig {
     const l = this.lookOffset;
     this.target.set(p.x + cos * l.x - sin * l.z, p.y + l.y, p.z - sin * l.x - cos * l.z);
     this.camera.lookAt(this.target);
+  }
+
+  /** 시작 화면: 차를 화면 한쪽에 크게 두고 천천히 흔들리듯 돈다. 출발하면 같은 원을 따라 차 뒤로 돌아간다. */
+  private showcase(dt: number, elapsed: number): void {
+    if (this.begun) this.intro = Math.min(1, this.intro + dt / SWING);
+    const e = THREE.MathUtils.smootherstep(this.intro, 0, 1);
+    const tall = THREE.MathUtils.clamp((1.25 - this.camera.aspect) / 0.6, 0, 1);
+    this.showAngle = this.first ? this.showTarget : THREE.MathUtils.damp(this.showAngle, this.showTarget, 1.4, dt);
+    const angle = THREE.MathUtils.lerp(this.showAngle + Math.sin(elapsed * 0.16) * 0.14, -Math.PI, e);
+    const dist = THREE.MathUtils.lerp(SHOW.dist, -this.desired.z, e);
+    // 가드레일에 막혀 옆으로 못 물러난 만큼 앞뒤로 물러나 차 크기를 지킨다
+    const x = THREE.MathUtils.clamp(Math.sin(angle) * dist, this.minX, this.maxX);
+    this.desired.set(x, THREE.MathUtils.lerp(SHOW.height, this.desired.y, e), Math.sign(Math.cos(angle)) * Math.sqrt(dist * dist - x * x));
+    this.desiredLook.set(0, THREE.MathUtils.lerp(0.72, 1, e), e * 8);
+    // 길을 따라 원을 도는 동안에는 늦게 따라가지 않는다
+    this.offset.copy(this.desired);
+    this.lookOffset.copy(this.desiredLook);
+    this.camYaw = this.yawTarget;
+    this.camera.fov = THREE.MathUtils.lerp(THREE.MathUtils.lerp(SHOW.fov, SHOW.tallFov, tall), BASE_FOV, e);
+    // 글자 자리를 비워 둔다: 가로 화면은 차를 오른쪽으로, 세로 화면은 위로 민다
+    const [w, h] = [window.innerWidth, window.innerHeight];
+    if (this.intro < 1) this.camera.setViewOffset(w, h, -w * 0.17 * (1 - tall) * (1 - e), h * 0.17 * tall * (1 - e), w, h);
+    else this.camera.clearViewOffset();
   }
 
   private setFov(fov: number, dt: number): void {

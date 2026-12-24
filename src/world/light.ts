@@ -11,7 +11,15 @@ export const light = {
   /** 낮·노을·밤 하늘 사진을 섞는 비율 */
   skyMix: { value: new THREE.Vector3(1, 0, 0) },
   haze: { value: new THREE.Color() },
+  /** 해 쪽 수평선의 안개 색 */
+  glow: { value: new THREE.Color() },
 };
+
+/** 보는 방향에 따른 안개 색. 해 쪽 수평선은 해 색으로 물든다 (fog.ts와 같은 식) */
+export const HAZE_GLSL = /* glsl */ `
+uniform vec3 haze; uniform vec3 hazeGlow; uniform vec3 hazeSun;
+vec3 hazeColor(vec3 d){ return mix(haze, hazeGlow, 0.85 * pow(max(dot(d, hazeSun), 0.0), 5.0)); }`;
+export const hazeUniforms = { haze: light.haze, hazeGlow: light.glow, hazeSun: light.sunDir };
 
 /**
  * 주변(하늘·땅)이 비쳐야 하는 재질. 하늘이 바뀌면 여기 든 재질의 환경맵만 갈아 끼운다.

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Swatch } from './paint';
 import { block, rod, type Parts } from './shell';
 
-export type Rim = 'cap' | 'turbine' | 'fork' | 'offroad';
+export type Rim = 'cap' | 'offroad';
 
 /** 회전체. pts는 [반지름, 옆(+x 바깥쪽)] */
 function lathe(pts: [number, number][], seg = 40): THREE.BufferGeometry {
@@ -30,13 +30,19 @@ export function buildWheel(p: Parts, r: number, w: number, rim: number, style: R
       p.add(block(h * 0.36, 0.02, r * 0.14, 0.006, 1).translate(s * h * 0.78, r - 0.004, 0).rotateX(a), 'tyre');
     }
   }
-  const metal: Swatch = style === 'turbine' ? 'gunmetal' : style === 'fork' ? 'rim' : style === 'cap' ? 'paint' : 'alloy';
+  const metal: Swatch = style === 'cap' ? 'paint' : 'alloy';
   // 휠 테두리와 안쪽 통
   p.add(lathe([[rim - 0.004, h * 0.7], [rim + 0.006, h * 0.9], [rim - 0.002, h * 0.93], [rim - 0.016, h * 0.88], [rim - 0.024, h * 0.7], [rim - 0.034, h * 0.3]], 48), metal);
   p.add(lathe([[rim - 0.034, h * 0.3], [rim - 0.05, -h * 0.75]], 32), 'steel', 0.25);
   p.add(lathe([[rim - 0.05, -h * 0.6], [0.02, -h * 0.6]], 24), 'under');
-  // 브레이크 디스크
-  if (style !== 'cap') p.add(lathe([[rim * 0.72, h * 0.02], [rim * 0.72, h * 0.06], [rim * 0.4, h * 0.06], [rim * 0.38, h * 0.22], [0.01, h * 0.22]], 36), 'steel', 0.7);
+  // 브레이크 디스크와 뚫린 구멍
+  if (style !== 'cap') {
+    p.add(lathe([[rim * 0.74, h * 0.0], [rim * 0.74, h * 0.05], [rim * 0.735, h * 0.06], [rim * 0.44, h * 0.06]], 48), 'disc');
+    p.add(lathe([[rim * 0.44, h * 0.06], [rim * 0.42, h * 0.2], [rim * 0.38, h * 0.24], [0.01, h * 0.24]], 32), 'under');
+    for (let i = 0; i < 90; i++) {
+      p.add(new THREE.CircleGeometry(0.0038, 6).rotateY(Math.PI / 2).translate(h * 0.063, rim * (0.5 + (i % 3) * 0.085), 0).rotateX((i / 90) * Math.PI * 2), 'under');
+    }
+  }
 
   const face = h * 0.78;
   if (style === 'cap') {
@@ -46,7 +52,7 @@ export function buildWheel(p: Parts, r: number, w: number, rim: number, style: R
     p.add(lathe([[rim * 0.66, h * 0.6], [rim * 0.67, h * 0.68], [rim * 0.62, h * 0.76], [rim * 0.5, h * 0.82], [rim * 0.44, h * 0.8], [rim * 0.4, h * 0.86], [rim * 0.24, h * 1.0], [0.0, h * 1.04]], 48), 'chrome');
     return;
   }
-  const count = style === 'fork' ? 6 : style === 'turbine' ? 5 : 6;
+  const count = 6;
   for (let i = 0; i < count; i++) {
     const a0 = (i / count) * Math.PI * 2;
     const arm = (da: number, wide0: number, wide1: number, sw: Swatch): void => {
@@ -72,18 +78,7 @@ export function buildWheel(p: Parts, r: number, w: number, rim: number, style: R
       g.computeVertexNormals();
       p.add(g, sw);
     };
-    // 끝이 두 갈래로 갈라지는 가는 살 / 한쪽으로 휜 넓은 날과 밝게 깎은 가는 살
-    if (style === 'fork') {
-      const at = (rad: number, a: number, x: number): THREE.Vector3 => new THREE.Vector3(face - x, Math.cos(a0 + a) * rad, Math.sin(a0 + a) * rad);
-      const spoke = (path: THREE.Vector3[]): void => void p.add(rod(path, 0.0085, 0.013, new THREE.Vector3(1, 0, 0), 8, 3), 'rim');
-      // 옆 살과 가까운 곳에서 갈라져 테두리에 열두 쌍으로 닿는다
-      for (const f of [1, -1]) {
-        spoke([at(0.05, f * 0.1, 0.03), at(rim * 0.45, f * 0.13, 0.02), at(rim * 0.62, f * 0.16, 0.014), at(rim * 0.8, f * 0.1, 0.01), at(rim - 0.018, f * 0.07, 0.012)]);
-        spoke([at(rim * 0.55, f * 0.15, 0.018), at(rim * 0.75, f * 0.3, 0.012), at(rim - 0.018, f * 0.42, 0.012)]);
-      }
-    }
-    else if (style === 'turbine') { arm(0.36, 0.018, 0.042, 'gunmetal'); arm(0.66, 0.008, 0.007, 'alloy'); arm(0.08, 0.008, 0.007, 'alloy'); }
-    else arm(0, 0.026, 0.034, 'alloy');
+    arm(0, 0.026, 0.034, 'alloy');
   }
   p.add(lathe([[0.062, face - 0.045], [0.064, face - 0.02], [0.056, face - 0.01], [0.036, face - 0.012], [0.032, face - 0.004], [0, face]], 28), metal);
   p.add(lathe([[0.026, face - 0.004], [0.022, face + 0.003], [0, face + 0.004]], 20), 'plastic');

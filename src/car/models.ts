@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { buildCockpit, type Cockpit, type Trim } from './cockpit';
 import { buildExterior } from './exterior';
-import { RS_ROWS } from './rs';
-import type { Body, Cabin, Carved } from './shell';
+import { Shell, type Body, type Cabin, type Frame } from './shell';
+import { carMaterials, carMesh, loadCar, type Look } from './model';
 import type { Rim } from './wheel';
 
 export type { Cockpit } from './cockpit';
@@ -18,14 +18,14 @@ export interface CarSpec {
   upper?: string;
   length: number;
   width: number;
-  body: Body | Carved;
+  body: Body | Frame;
   cabin: Cabin;
-  /** 비치는 유리와 속이 파인 등·그릴로 만든 차. 면도 더 촘촘하다 */
-  clear?: true;
   /** 앞·뒤 유리 그림을 어느 쪽에서 투영할지. 누운 유리는 위에서, 선 유리는 앞뒤에서 */
   glassView: ['top' | 'front', 'top' | 'rear'];
-  wheel: { r: number; width: number; rim: number; style: Rim };
+  wheel: { r: number; width: number; rim: number; style?: Rim };
   trim: Trim;
+  /** 모델 파일(public/assets/cars)로 그리는 차의 색. 없으면 코드로 차체를 만든다 */
+  look?: Look;
   /** 운전석 눈 위치: 앞뒤 z, 천장에서 내려온 거리 */
   seatZ: number;
   eyeDrop: number;
@@ -56,45 +56,46 @@ export const CARS: CarSpec[] = [
   },
   {
     // 8세대 골프 GTI 오마주
-    id: 'hatch', name: 'Hatchback', color: '#9c0a0f', metal: 0.3, clear: true,
+    id: 'hatch', name: 'Hatchback', color: '#9c0a0f', metal: 0.3,
     length: 4.29, width: 1.79,
-    body: {
-      front: -2.14, rear: 2.14, width: 1.76, bottom: 0.19, mid: 0.52,
-      top: [[-2.14, 0.8], [-1.95, 0.86], [-1.6, 0.925], [-1.2, 0.97], [-0.9, 0.99], [0, 1.0], [1.4, 1.03], [2.14, 1.045]],
-      nose: { across: 0.72, down: 0.14, p: 2.5 }, tail: { across: 0.46, down: 0.16, p: 2.8 },
-      noseLine: [[0.19, 0.07], [0.3, 0.01], [0.42, 0], [0.58, 0.015], [0.72, 0.05], [0.86, 0.14], [0.98, 0.2]],
-      tailLine: [[0.19, 0.09], [0.38, 0.02], [0.55, 0], [0.8, 0.045], [1.03, 0.1]],
-      side: [[0, 0.93], [0.12, 0.965], [0.35, 0.985], [0.6, 0.995], [0.74, 1], [0.8, 0.975], [1, 0.93]],
-      shoulder: 0.84, square: 2.8, flare: 0.02, arch: 0.372, axles: [-1.29, 1.337], wheelR: 0.333,
-      bulge: { x: 0.5, w: 0.13, h: 0.016 },
-      folds: [{ line: [[-1.75, 0.8], [0, 0.825], [1.95, 0.84]], depth: 0.016, fade: 0.2 }, { line: [[-1.0, 0.33], [0, 0.36], [1.05, 0.4]], depth: 0.016, fade: 0.14 }],
-      dents: [{ end: -1, at: [0.4, 0.6], r: [0.3, 0.06], depth: 0.012 }, { end: 1, at: [0, 0.72], r: [0.6, 0.1], depth: 0.012 }],
+    look: {
+      paint: ['#8f070c', 0.34, 0.3, 1, 0, 1], valance: ['#0c0c0e', 0.3, 0, 1], caliper: ['#b40e14', 0.3, 0, 1], lampdark: ['#2a0305', 0.1, 0, 1],
+      rim: ['#0d0d0f', 0.28, 0.4, 1], alloy: ['#b9bcc0', 0.3, 0.55, 1], redline: ['#d01018', 0.3, 0, 1, 0.4], mesh: ['#121214', 0.28, 0, 1],
     },
-    cabin: {
-      line: [[-1.08, 0.94], [-0.68, 1.18], [-0.32, 1.36], [-0.08, 1.43], [0.2, 1.462], [0.6, 1.458], [1.05, 1.42], [1.48, 1.36], [1.64, 1.287], [1.84, 1.13], [2.0, 0.97]],
-      width: 0.9, tumble: 0.22, bow: [0.2, 0.14], bend: 2.4, corner: 0.1,
-    },
-    glassView: ['top', 'rear'],
-    wheel: { r: 0.333, width: 0.235, rim: 0.247, style: 'turbine' },
-    trim: { dash: '#2a2b2f', panel: '#23262b', seat: '#232326', accent: '#b3222a' },
-    seatZ: 0.28, eyeDrop: 0.18,
-  },
-  {
-    // 현행(992) 911 GT3 RS 오마주
-    id: 'sports', name: 'Sports', color: '#bdb8ae', metal: 0, clear: true,
-    length: 4.57, width: 1.94,
     body: {
-      front: -2.28, rear: 2.28, width: 1.92, bottom: 0.15,
-      top: [[-2.28, 0.6], [-1.6, 0.77], [-0.9, 0.9], [0, 0.93], [1, 0.95], [2.28, 0.88]],
-      arch: 0.392, axles: [-1.27, 1.187], wheelR: 0.356, rows: RS_ROWS,
+      front: -2.195, rear: 2.095, width: 1.78, bottom: 0.17,
+      top: [[-2.19, 0.6], [-2.05, 0.78], [-1.8, 0.91], [-1.4, 0.97], [-0.95, 1], [0, 1], [1.4, 1.03], [1.85, 1.02], [2.09, 0.96]],
+      arch: 0.352, axles: [-1.3155, 1.3155], wheelR: 0.324,
     },
     // 운전석에서 보이는 기둥과 천장 자리
     cabin: {
-      line: [[-0.9, 0.9], [-0.56, 1.06], [-0.19, 1.225], [0.0, 1.29], [0.2, 1.305], [0.5, 1.285], [0.81, 1.22], [1.18, 1.13], [1.57, 1.01], [1.85, 0.92]],
-      width: 0.82, tumble: 0.26, bow: [0.24, 0.12], bend: 2.2, corner: 0.09,
+      line: [[-1.153, 0.998], [-1, 1.087], [-0.8, 1.2], [-0.6, 1.306], [-0.43, 1.385], [-0.27, 1.426], [0, 1.451], [0.3, 1.463], [0.6, 1.462], [0.9, 1.451], [1.2, 1.431], [1.45, 1.408], [1.6, 1.36], [1.72, 1.2], [1.86, 1.02]],
+      width: 0.8, tumble: 0.22, bow: [0.18, 0.12], bend: 2.4, corner: 0.09,
+    },
+    glassView: ['top', 'rear'],
+    wheel: { r: 0.324, width: 0.235, rim: 0.249 },
+    trim: { dash: '#2a2b2f', panel: '#23262b', seat: '#232326', accent: '#b3222a' },
+    seatZ: 0.1, eyeDrop: 0.18,
+  },
+  {
+    // 현행(992) 911 GT3 RS 오마주. 모델은 scripts/cars/rs.py
+    id: 'sports', name: 'Sports', color: '#bdb8ae', metal: 0,
+    length: 4.57, width: 1.96,
+    look: {
+      paint: ['#85888a', 0.36, 0.35, 1, 0, 1], stripe: ['#a50d14', 0.3, 0, 1], rim: ['#6d070c', 0.3, 0.3, 1], caliper: ['#d99a0a', 0.35, 0, 1],
+      wing: ['#0b0b0c', 0.34, 0, 1, 0, 2], blade: ['#0e0f10', 0.45], valance: ['#101113', 0.42], mouth: ['#060606', 0.7],
+    },
+    body: {
+      front: -2.27, rear: 2.28, width: 1.92, bottom: 0.15,
+      top: [[-2.27, 0.45], [-1.85, 0.68], [-1.3, 0.84], [-0.9, 0.88], [0, 0.89], [1, 0.93], [1.9, 0.9], [2.2, 0.87]],
+      arch: 0.375, axles: [-1.229, 1.228], wheelR: 0.36,
+    },
+    cabin: {
+      line: [[-0.84, 0.866], [-0.657, 0.967], [-0.425, 1.09], [-0.217, 1.201], [-0.078, 1.254], [0.156, 1.284], [0.39, 1.274], [0.858, 1.205], [1.093, 1.14], [1.329, 1.072], [1.575, 0.999], [1.892, 0.896]],
+      width: 0.79, tumble: 0.26, bow: [0.24, 0.12], bend: 2.2, corner: 0.09,
     },
     glassView: ['top', 'top'],
-    wheel: { r: 0.356, width: 0.3, rim: 0.283, style: 'fork' },
+    wheel: { r: 0.36, width: 0.3, rim: 0.283 },
     trim: { dash: '#232427', panel: '#2b2e33', seat: '#1d1d20', accent: '#b3222a' },
     seatZ: 0.24, eyeDrop: 0.15,
   },
@@ -142,6 +143,9 @@ export const CARS: CarSpec[] = [
   },
 ];
 
+/** 차를 만들 준비를 한다. 파일을 못 받으면 기본 차의 차체로 대신한다. */
+export const modelReady = (spec: CarSpec): Promise<void> => (spec.look ? loadCar(spec.id).catch(() => undefined) : Promise.resolve());
+
 export function getSpec(id: string | null): CarSpec {
   return CARS.find((c) => c.id === id) ?? CARS[0];
 }
@@ -177,32 +181,47 @@ function contactShadow(spec: CarSpec): THREE.Mesh {
   return m;
 }
 
+/** 켜는 등, 차 밑 그늘처럼 어느 차에나 있는 것을 더해 한 대로 묶는다 */
 export function buildCar(spec: CarSpec): CarModel {
   const root = new THREE.Group();
   const glow = { value: 0 };
-  const { body, wheel, materials, inside, shell, lampY } = buildExterior(spec, glow);
-  const mesh = new THREE.Mesh(body, materials.body);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
   const shade = contactShadow(spec);
-  root.add(mesh, shade);
-  // 유리 너머로 보이는 것: 차체 안쪽 면, 좌석, 그 앞의 유리. 운전석 뷰에는 따로 만든 실내가 있어 숨긴다.
-  const through = inside ? [new THREE.Mesh(inside.hull, materials.back), new THREE.Mesh(inside.seats, materials.body), new THREE.Mesh(inside.glass, materials.glass)] : [];
-  if (through.length) root.add(...through);
-
+  root.add(shade);
   const wheels: THREE.Mesh[] = [];
-  const { axles, width } = spec.body;
-  const wx = width / 2 - spec.wheel.width / 2 - 0.012;
-  for (const [x, z] of [[-wx, axles[0]], [wx, axles[0]], [-wx, axles[1]], [wx, axles[1]]]) {
-    const w = new THREE.Mesh(wheel, materials.body);
-    w.position.set(x, spec.wheel.r, z);
+  const hidden: THREE.Object3D[] = [shade];
+  const put = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true): THREE.Mesh => {
+    const o = new THREE.Mesh(g, m);
+    o.castShadow = o.receiveShadow = shadow;
+    root.add(o);
+    return o;
+  };
+  const addWheel = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number): void => {
+    const w = put(g, m);
+    w.position.set(x, y, z);
     if (x < 0) w.scale.x = -1;
-    w.castShadow = true;
     // 조향(y) 후에 회전(x)이 적용되도록 순서를 바꾼다. 기본 순서면 핸들을 꺾을 때 바퀴축이 흔들린다.
     w.rotation.order = 'YXZ';
-    root.add(w);
     wheels.push(w);
+  };
+
+  const mesh = carMesh(spec.id);
+  let lampY = 0.7;
+  let shell: Shell;
+  if (mesh && spec.look) {
+    const m = carMaterials(mesh, spec.look, glow);
+    put(mesh.body, m.body);
+    hidden.push(put(mesh.inside, m.body, false), put(mesh.glass, m.glass, false));
+    for (const [i, [x, y, z]] of mesh.at.entries()) for (const f of [-1, 1]) addWheel(mesh.wheel[i], m.wheel, f * x, y, z);
+    shell = new Shell(spec.body, spec.cabin);
+  } else {
+    const e = buildExterior(spec.look ? CARS[0] : spec, glow);
+    put(e.body, e.material);
+    const { axles, width } = spec.body;
+    const wx = width / 2 - spec.wheel.width / 2 - 0.012;
+    for (const z of axles) for (const f of [-1, 1]) addWheel(e.wheel, e.material, f * wx, spec.wheel.r, z);
+    ({ shell, lampY } = e);
   }
+  hidden.push(...wheels);
 
   const headlight = new THREE.SpotLight('#fff1c9', 0, 60, 0.5, 0.6, 1.2);
   headlight.position.set(0, lampY, spec.body.front + 0.1);
@@ -210,7 +229,7 @@ export function buildCar(spec: CarSpec): CarModel {
   root.add(headlight, headlight.target);
 
   const cockpit = buildCockpit(spec, shell);
-  cockpit.hidden.push(shade, ...wheels, ...through);
+  cockpit.hidden.push(...hidden);
   root.add(cockpit.group);
 
   return { root, wheels, headlight, glow, wheelRadius: spec.wheel.r, cockpit };

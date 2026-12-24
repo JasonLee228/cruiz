@@ -1,23 +1,45 @@
 import * as THREE from 'three';
+import { light } from './world/light';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 
-/** 필름 느낌의 옅은 색보정: 채도와 대비를 조금 올리고 가장자리를 은은히 어둡게 한다. 톤매핑까지 한 번에 끝낸다. */
+/** 색보정: 그늘은 차갑게, 밝은 곳은 따뜻하게 나눠 물들이고 대비를 올린다. 톤매핑까지 한 번에 끝낸다. */
 const VERTEX = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const FRAGMENT = `
-  uniform sampler2D tScene; uniform sampler2D tBloom; uniform float bloom; varying vec2 vUv;
+  uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tShafts; uniform float bloom; uniform vec3 shaftColor; uniform vec3 mood; varying vec2 vUv;
   void main(){
     vec3 c = texture2D(tScene, vUv).rgb;
     #ifndef COPY
       if (bloom > 0.0) c += texture2D(tBloom, vUv).rgb;
+      if (shaftColor.r > 0.0) c += texture2D(tShafts, vUv).r * shaftColor;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-      c = max(mix(vec3(l), c, 1.1), 0.0);
+      c = max(mix(vec3(l), c, 1.14), 0.0);
+      vec3 low = mood.x * vec3(0.93, 1.0, 1.08) + mood.y * vec3(0.95, 0.94, 1.14) + mood.z * vec3(0.9, 1.0, 1.14);
+      vec3 high = mood.x * vec3(1.05, 1.0, 0.94) + mood.y * vec3(1.07, 1.0, 0.92) + mood.z * vec3(1.03, 1.0, 0.98);
+      c *= mix(low, high, smoothstep(0.02, 0.7, l));
+      c = pow(c / 0.2, vec3(1.07)) * 0.2;
       vec2 d = vUv - 0.5;
       c *= 1.0 - dot(d, d) * 0.32;
     #endif
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
+  }`;
+
+/** 해에서 뻗는 빛줄기. 밝은 하늘을 해 쪽으로 훑어 모은다. 나무와 능선이 하늘을 가리면 줄기가 갈라진다. */
+const SHAFTS = `
+  uniform sampler2D tScene; uniform vec2 sun; uniform float aspect; varying vec2 vUv;
+  void main(){
+    vec2 stepv = (sun - vUv) * 0.85 / 20.0;
+    vec2 p = vUv + stepv * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float sum = 0.0, w = 1.0;
+    for (int i = 0; i < 20; i++) {
+      vec3 c = texture2D(tScene, p).rgb;
+      sum += clamp(dot(c, vec3(0.4, 0.4, 0.2)) - 0.55, 0.0, 1.0) * w;
+      w *= 0.94; p += stepv;
+    }
+    vec2 d = (vUv - sun) * vec2(aspect, 1.0);
+    gl_FragColor = vec4(sum / 11.8 * exp(-dot(d, d) * 1.6), 0.0, 0.0, 1.0);
   }`;
 
 export interface Post {
@@ -46,10 +68,27 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const half = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0, 0.5, 2.0);
   bloom.blendMaterial.visible = false; // 결과를 half에 다시 더하지 않는다. 마지막 패스에서 더한다
-  const uniforms = { tScene: { value: target.texture }, tBloom: { value: bloom.renderTargetsHorizontal[0].texture }, bloom: { value: 0 } };
+  const shaftTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, format: THREE.RedFormat, depthBuffer: false });
+  const uniforms = { tScene: { value: target.texture }, tBloom: { value: bloom.renderTargetsHorizontal[0].texture }, bloom: { value: 0 },
+    tShafts: { value: shaftTarget.texture }, shaftColor: { value: new THREE.Color(0, 0, 0) }, mood: light.skyMix };
+  const sun = { value: new THREE.Vector2() }, aspect = { value: 1 };
+  const at = new THREE.Vector3(), ahead = new THREE.Vector3();
   const material = (defines: Record<string, string>) =>
     new THREE.ShaderMaterial({ uniforms, defines, vertexShader: VERTEX, fragmentShader: FRAGMENT, depthTest: false, depthWrite: false });
   const copy = new FullScreenQuad(material({ COPY: '' }));
+  const shafts = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: { tScene: uniforms.tScene, sun, aspect }, vertexShader: VERTEX, fragmentShader: SHAFTS, depthTest: false, depthWrite: false }));
+  /** 해가 화면 안이나 바로 곁에 있을 때만 빛줄기를 그린다. 세기를 돌려준다. */
+  const drawShafts = (): number => {
+    const facing = camera.getWorldDirection(ahead).dot(light.sunDir.value);
+    if (facing < 0.3 || light.night.value > 0.7) return 0;
+    at.setFromMatrixPosition(camera.matrixWorld).addScaledVector(light.sunDir.value, 1000).project(camera);
+    const amount = (1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(at.x), Math.abs(at.y)), 1, 1.7)) * THREE.MathUtils.smoothstep(facing, 0.3, 0.6) * (1 - light.night.value / 0.7);
+    if (amount <= 0.01) return 0;
+    sun.value.set(at.x * 0.5 + 0.5, at.y * 0.5 + 0.5);
+    renderer.setRenderTarget(shaftTarget);
+    shafts.render(renderer);
+    return amount;
+  };
   const final = new FullScreenQuad(material({}));
 
   return {
@@ -61,6 +100,7 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
         copy.render(renderer);
         bloom.render(renderer, half, half, 0, false);
       }
+      uniforms.shaftColor.value.copy(light.sunColor.value).multiplyScalar(0.11 * drawShafts());
       uniforms.bloom.value = bloom.strength;
       renderer.setRenderTarget(null);
       final.render(renderer);
@@ -73,6 +113,8 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       }
       target.setSize(size.x, size.y);
       half.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2));
+      shaftTarget.setSize(Math.ceil(size.x / 4), Math.ceil(size.y / 4));
+      aspect.value = size.x / size.y;
       bloom.setSize(half.width, half.height);
     },
     setNight: (n) => {

@@ -51,7 +51,7 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
           vec3 moss = textureLod(mossMap, p / 10.0, lp + log2(float(textureSize(mossMap, 0).x) / 10.0)).rgb;
           float k = clamp(macro.g * 2.6 - 0.25 + far_ * 0.35, 0.0, 0.85);
           grass = mix(textureLod(grassMap, p / 4.0, lp + log2(float(textureSize(grassMap, 0).x) / 4.0)).rgb, moss * 1.25, k);
-          grass = mix(vec3(dot(grass, vec3(0.35, 0.5, 0.15))), grass, 0.72) * (0.72 + macro.r * 0.9);
+          grass = mix(vec3(dot(grass, vec3(0.35, 0.5, 0.15))), grass, 0.84) * (0.62 + macro.r * 1.1) * vec3(0.88, 0.98, 0.76);
         }
         if (vSplat.y > 0.02) gravel = textureLod(gravelMap, p / 4.0, lp + log2(float(textureSize(gravelMap, 0).x) / 4.0)).rgb;
         bool flat_ = an.y > 0.72;

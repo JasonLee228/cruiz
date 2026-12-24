@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f2b880" />
     <title>Cruiz</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body data-phase="day">
@@ -15,9 +15,11 @@
     <header id="topbar">
       <a class="logo" href="/" aria-label="Cruiz">Cruiz</a>
       <nav>
-        <button type="button" class="nav-link" data-theme-set="day">Day</button>
-        <button type="button" class="nav-link" data-theme-set="sunset">Sunset</button>
-        <button type="button" class="nav-link" data-theme-set="night">Night</button>
+        <div class="phases" role="group" aria-label="시간대">
+          <button type="button" class="nav-link" data-theme-set="day"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-day" /></svg>Day</button>
+          <button type="button" class="nav-link" data-theme-set="sunset"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sunset" /></svg>Sunset</button>
+          <button type="button" class="nav-link" data-theme-set="night"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-night" /></svg>Night</button>
+        </div>
         <button type="button" id="btn-phase" class="icon-btn" aria-label="시간대 바꾸기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-day" /></svg>
         </button>
@@ -50,15 +52,25 @@
     </div>
 
     <div id="hud" hidden>
-      <div class="stat"><span id="hud-speed">0</span><small>km/h</small></div>
-      <div class="stat gear"><span id="hud-gear">1</span><small>단</small><i id="hud-rev"></i></div>
-      <div class="stat"><span id="hud-distance">0.0</span><small>km</small></div>
-      <div id="hud-mode" class="badge" hidden>AUTO</div>
-      <button type="button" id="btn-auto" class="hud-btn touch-only" aria-pressed="false">AUTO</button>
-      <button type="button" id="btn-manual" class="hud-btn touch-only" aria-pressed="false">MANUAL</button>
-      <button type="button" id="btn-camera" class="icon-btn hud-btn touch-only" aria-label="카메라 바꾸기">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 4.5h6l1.4 2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2h2.6L9 4.5zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-2a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
-      </button>
+      <div class="cluster">
+        <svg class="tach" viewBox="0 0 320 60" aria-hidden="true">
+          <path class="ticks" pathLength="100" d="M12 54A260 260 0 0 1 308 54" />
+          <path class="track" pathLength="100" d="M12 54A260 260 0 0 1 308 54" />
+          <path class="limit" pathLength="100" d="M12 54A260 260 0 0 1 308 54" />
+          <path id="hud-rev" pathLength="100" d="M12 54A260 260 0 0 1 308 54" />
+        </svg>
+        <div class="stat gear"><span id="hud-gear">1</span><small>단</small></div>
+        <div class="stat speed"><span id="hud-speed">0</span><small>km/h</small></div>
+        <div class="stat trip"><span id="hud-distance">0.0</span><small>km</small></div>
+        <div id="hud-mode" class="badge" hidden>AUTO</div>
+      </div>
+      <div class="touch-tools">
+        <button type="button" id="btn-auto" class="hud-btn touch-only" aria-pressed="false">AUTO</button>
+        <button type="button" id="btn-manual" class="hud-btn touch-only" aria-pressed="false">MANUAL</button>
+        <button type="button" id="btn-camera" class="icon-btn hud-btn touch-only" aria-label="카메라 바꾸기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 4.5h6l1.4 2H19a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2h2.6L9 4.5zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0-2a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>
+        </button>
+      </div>
     </div>
 
     <div id="pedals" class="touch-only" hidden>
@@ -85,8 +97,8 @@
         <h1 id="hero-title">Just Drive</h1>
         <p id="hero-sub">Beautiful roads, brighter days.</p>
         <button id="start-button" type="button">Start Driving <span aria-hidden="true">→</span></button>
-        <div id="car-picker" class="car-picker" role="radiogroup" aria-label="차종 선택"></div>
       </section>
+      <div id="car-picker" class="car-picker" role="radiogroup" aria-label="차종 선택"></div>
     </main>
 
     <script type="module" src="/src/main.ts"></script>

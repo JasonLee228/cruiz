@@ -112,7 +112,7 @@ export class Car {
 
   setNight(amount: number): void {
     this.night = amount;
-    this.headlight.intensity = amount * 160;
+    this.headlight.intensity = amount * 230;
     this.headlight.visible = amount > 0.01; // 켜 두기만 해도 모든 화소가 계산하므로 낮에는 뺀다
     // 낮에도 주간등과 후미등은 옅게 켜 둔다
     this.glow.value = 0.35 + amount * 1.5;
@@ -216,7 +216,7 @@ export class Car {
     }
     if (lane.t >= 1) {
       lane.wait -= dt;
-      if (lane.wait <= 0 && this.speed > LANE_CHANGE_MIN_SPEED) {
+      if (this.autoPace && lane.wait <= 0 && this.speed > LANE_CHANGE_MIN_SPEED) {
         lane.from = lane.to;
         lane.to = -lane.to;
         lane.t = 0;

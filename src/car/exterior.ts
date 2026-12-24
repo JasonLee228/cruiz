@@ -478,11 +478,12 @@ function loftSheets(s: Loft, spec: CarSpec, parts: Parts): void {
 
 export interface Exterior { body: THREE.BufferGeometry; wheel: THREE.BufferGeometry; material: THREE.Material; shell: Shell; lampY: number }
 
-export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior {
+/** size = 도장 그림의 가로 화소 수 */
+export function buildExterior(spec: CarSpec, glow: { value: number }, size = 2048): Exterior {
   const s = new Loft(spec.body as Body, spec.cabin);
   const { b } = s;
   const paint: Finish = { c: spec.color, r: spec.metal ? 0.34 : 0.3, m: spec.metal };
-  const p = new Paint(spec.length + 0.1, spec.width + 0.12, s.height + 0.03, paint, spec.upper ? { c: spec.upper, r: 0.3 } : paint, 2048);
+  const p = new Paint(spec.length + 0.1, spec.width + 0.12, s.height + 0.03, paint, spec.upper ? { c: spec.upper, r: 0.3 } : paint, size);
   const parts = new Parts(p);
   loftSheets(s, spec, parts);
 

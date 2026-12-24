@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { inCity, railAt, roadDX, roadDY, roadHalf, roadX, roadY, wideAt } from '../world/path';
+import { inCity, railAt, roadDX, roadDY, roadHalf, roadX, roadY } from '../world/path';
+import { clear, COAST_RIGHT, ease, follow, laneAt, laneOpen, leader, reach, type TrafficCar, type Vehicle } from '../world/traffic';
 import type { InputState } from '../input';
 import { DRIVETRAINS, Gearbox } from './gearbox';
 import { buildCar, getSpec, type CarModel, type CarSpec, type Cockpit } from './models';
@@ -14,11 +15,16 @@ const AUTO_CORNER = 7;
 const AUTO_BRAKE = 3;
 /** 매뉴얼: 도로 방향과 차 방향이 벌어질 수 있는 최대 각도 (rad) */
 const MAX_HEADING = 0.5;
-/** 오토: 차선의 중앙 (도로 중심에서 옆으로). +는 오른쪽 차선. */
-const LANE = 1.9;
-const CITY_LANES = [-5.4, -1.8, 1.8, 5.4];
-/** 오토: 차선을 옮기는 데 걸리는 시간 (s) */
+/** 오토: 차선을 옮기는 데 걸리는 시간 (s). 앞차가 가까우면 빠르게 옮긴다. */
 const LANE_CHANGE_TIME = 3.5;
+const LANE_CHANGE_FAST = 1.6;
+/** 오토: 앞차에 닿기까지 이만큼(s) 남으면 비켜 갈 차선을 찾는다 */
+const OVERTAKE_AT = 6.5;
+/** 오토: 앞차 뒤에서 줄이는 감속도 (m/s²)와 남겨 두는 거리 (m) */
+const FOLLOW_BRAKE = 5;
+const FOLLOW_GAP = 9;
+/** 부딪힌 앞차가 한 번에 빨라질 수 있는 정도 (m/s) */
+const PUSH = 12;
 /** 오토: 이보다 느리면 차선을 바꾸지 않는다 (m/s) */
 const LANE_CHANGE_MIN_SPEED = 8;
 
@@ -48,8 +54,12 @@ export class Car {
   /** 핸들이 돌아간 정도 (-1..1, +는 오른쪽). 굽이를 따라 도는 만큼도 들어간다. */
   wheelTurn = 0;
   private inCockpit = false;
-  /** 오토: 차선 변경. 지금 향하는 차선과, 옮겨 가는 경로(from → to, 진행도 t). */
-  private lane = { from: LANE, to: LANE, t: 1, wait: 0 };
+  /** 오토: 차선 번호로 나타낸 차선 변경 (from → to, 진행도 t, 걸리는 시간). off는 오토를 켤 때 차선에서 벗어나 있던 거리. */
+  private lane = { from: COAST_RIGHT, to: COAST_RIGHT, t: 1, wait: 0, time: LANE_CHANGE_TIME, off: 0 };
+  /** 도로 위의 다른 차 */
+  traffic: TrafficCar[] = [];
+  /** 다른 차와 부딪혀 차가 흔들리는 정도 0..1. 카메라가 따라 흔들린다. */
+  jolt = 0;
   private wasAuto = false;
   /** 오토가 속도까지 맡는다. 시작 화면에서는 끄고 천천히 달린다. */
   autoPace = false;
@@ -152,8 +162,14 @@ export class Car {
 
     const offRoad = !inCity(this.z) && Math.abs(this.lateral) > roadHalf(this.z) - 0.8;
     const limit = offRoad ? 14 : this.maxSpeed;
-    const pedal = input.throttle > 0 && this.speed > limit ? 0 : input.throttle;
-    const goal = pedal > 0 ? limit : Math.min(this.targetSpeed, limit);
+    let pedal = input.throttle > 0 && this.speed > limit ? 0 : input.throttle;
+    let goal = pedal > 0 ? limit : Math.min(this.targetSpeed, limit);
+    if (auto) {
+      // 비켜 갈 자리가 날 때까지 앞차 뒤를 따라간다
+      const safe = this.followSpeed();
+      if (this.speed > safe + 1.5) pedal = -1;
+      else if (goal > safe) [pedal, goal] = [0, safe];
+    }
     this.speed = this.gearbox.drive(dt, this.speed, pedal, goal, -roadDY(this.z));
 
     const yaw0 = roadYaw(this.z);
@@ -180,13 +196,9 @@ export class Car {
 
     const half = roadHalf(this.z);
     this.distance += this.speed * Math.cos(this.heading) * dt;
-    // 4차로가 2차로로 좁아지는 곳에서는 차로를 따라 함께 가운데로 모인다. 매뉴얼은 직접 피해야 한다.
-    if (!manual && roadHalf(this.z) < half) {
-      const k = roadHalf(this.z) / half;
-      this.lateral *= k;
-      this.lane.from *= k;
-      this.lane.to *= k;
-    }
+    // 4차로가 2차로로 좁아지는 곳에서는 차로를 따라 함께 가운데로 모인다. 오토는 차선을 따라가고, 매뉴얼은 직접 피해야 한다.
+    if (!manual && !auto && roadHalf(this.z) < half) this.lateral *= roadHalf(this.z) / half;
+    this.touch(dt);
     // 도로가 휜 만큼 도로 기준 방향이 바뀐다 (차의 실제 방향은 그대로).
     if (manual) this.heading -= roadYaw(this.z) - yaw0;
     this.place();
@@ -234,42 +246,99 @@ export class Car {
     this.targetSpeed = from + THREE.MathUtils.clamp(goal - from, -4 * dt, 5 * dt);
   }
 
+  /** 도로 위의 차 한 대로 본 내 차 */
+  get vehicle(): Vehicle {
+    return { s: this.distance, lateral: this.lateral, aim: this.wasAuto ? laneAt(this.lane.to, this.z) : this.lateral, speed: this.speed, length: this.length, width: this.halfWidth * 2 };
+  }
+
+  /** 지금 자리와 옮겨 가는 차선에 있는 앞차를 들이받지 않을 속도 */
+  private followSpeed(): number {
+    const me = this.vehicle;
+    return Math.min(...[me.lateral, me.aim].map((x) => follow(leader(me, x, this.traffic), FOLLOW_BRAKE, FOLLOW_GAP)));
+  }
+
   /**
-   * 자동 주행: 차선 중앙을 따라가다가 가끔 옆 차선으로 부드럽게 옮긴다.
-   * 왼쪽 차선에는 오래 머물지 않고 추월하듯 다시 오른쪽으로 돌아온다.
+   * 자동 주행: 차선 중앙을 따라가다가 앞차가 가까워지면 빈 차선으로 추월한다.
+   * 길이 비어 있어도 가끔 옆 차선으로 옮기고, 왼쪽 차선에서는 오래 머물지 않고 다시 오른쪽으로 돌아온다.
    */
   private autoSteer(dt: number, entered: boolean): number {
-    const lane = this.lane;
+    const lane = this.lane, z = this.z;
     if (entered) {
       // 다른 모드에서 넘어오면 가까운 차선으로 천천히 들어간다.
-      lane.from = this.lateral;
-      lane.to = this.lanes().reduce((a, b) => (Math.abs(b - this.lateral) < Math.abs(a - this.lateral) ? b : a));
+      const gap = (k: number): number => Math.abs(laneAt(k, z) - this.lateral);
+      lane.from = lane.to = [COAST_RIGHT, 1, 0, 3].filter((k) => laneOpen(k, z, 0)).reduce((a, b) => (gap(b) < gap(a) ? b : a));
+      lane.off = this.lateral - laneAt(lane.to, z);
       lane.t = 0;
+      lane.time = LANE_CHANGE_TIME;
       lane.wait = 8 + Math.random() * 12;
     }
     if (lane.t >= 1) {
       lane.wait -= dt;
-      if (this.autoPace && lane.wait <= 0 && this.speed > LANE_CHANGE_MIN_SPEED) {
-        lane.from = lane.to;
-        const next = this.lanes().filter((x) => Math.abs(x - lane.to) > 1 && Math.abs(x - lane.to) < 5);
-        lane.to = next[Math.floor(Math.random() * next.length)];
-        lane.t = 0;
-        // 오른쪽 차선에서는 12~35초, 왼쪽 차선에서는 5~12초 머문다.
-        lane.wait = lane.to > 0 ? 12 + Math.random() * 23 : 5 + Math.random() * 7;
-      }
+      if (this.autoPace && this.speed > LANE_CHANGE_MIN_SPEED) this.chooseLane();
     }
-    lane.t = Math.min(1, lane.t + dt / LANE_CHANGE_TIME);
-    const e = lane.t * lane.t * (3 - 2 * lane.t);
-    const target = lane.from + (lane.to - lane.from) * e;
+    const before = laneAt(lane.from + (lane.to - lane.from) * ease(lane.t), z) + lane.off * (1 - ease(lane.t));
+    lane.t = Math.min(1, lane.t + dt / lane.time);
+    const target = laneAt(lane.from + (lane.to - lane.from) * ease(lane.t), z) + lane.off * (1 - ease(lane.t));
     // 목표가 옮겨 가는 속도만큼 미리 핸들을 돌리고(앞먹임), 남은 오차는 비례 제어로 메운다.
-    const rate = ((lane.to - lane.from) * 6 * lane.t * (1 - lane.t)) / LANE_CHANGE_TIME;
+    const rate = dt > 0 ? (target - before) / dt : 0;
     const gain = STEER_RATE * Math.max(Math.min(this.speed, 20), 1) * 0.35;
     return THREE.MathUtils.clamp(rate / gain + (target - this.lateral) * 0.8, -1, 1);
   }
 
-  /** 지금 달릴 수 있는 차선들의 중앙 */
-  private lanes(): number[] {
-    return wideAt(this.z) === 1 ? CITY_LANES : [-LANE, LANE];
+  private chooseLane(): void {
+    const { lane, z } = this, me = this.vehicle;
+    const ahead = 60 + this.speed * 8; // 곧 끝나는 차선으로는 들어가지 않는다
+    /** 그 차선으로 계속 달리면 앞차에 닿기까지 걸리는 시간 (s). 달릴 수 없으면 0 */
+    const time = (k: number): number => (laneOpen(k, z, ahead) ? reach(me, leader(me, laneAt(k, z), this.traffic)) : 0);
+    // 뒤차가 놀라지 않고, 그 차선의 앞차 뒤에서 여유 있게 줄일 수 있는 자리인지
+    const free = (k: number): boolean => laneOpen(k, z, ahead) && clear(me, laneAt(k, z), this.traffic, 1.5)
+      && me.speed <= follow(leader(me, laneAt(k, z), this.traffic), FOLLOW_BRAKE, FOLLOW_GAP);
+    const go = (to: number, seconds: number): void => {
+      Object.assign(lane, { from: lane.to, to, t: 0, time: seconds, off: 0 });
+      // 오른쪽 차선에서는 12~35초, 왼쪽 차선에서는 5~12초 머문다.
+      lane.wait = to >= COAST_RIGHT ? 12 + Math.random() * 23 : 5 + Math.random() * 7;
+    };
+    const sides = [lane.to - 1, lane.to + 1].filter(free);
+    const now = time(lane.to);
+    if (now < OVERTAKE_AT) {
+      // 바로 옆이 곧 막혀도 그 너머가 비어 있으면 거쳐 간다
+      const worth = (k: number): number => Math.max(time(k), time(2 * k - lane.to) * 0.7);
+      const best = sides.reduce((a, b) => (worth(b) > worth(a) ? b : a), sides[0]);
+      if (best !== undefined && worth(best) > now + 1) go(best, THREE.MathUtils.clamp(now * 0.6, LANE_CHANGE_FAST, LANE_CHANGE_TIME));
+    } else if (lane.wait <= 0) {
+      const open = sides.filter((k) => time(k) > 14);
+      if (open.length) go(open[Math.floor(Math.random() * open.length)], LANE_CHANGE_TIME);
+      else lane.wait = 1;
+    }
+  }
+
+  /** 다른 차와 닿았으면 서로 밀어낸다. 뒤에서 받으면 앞차 속도로 줄고, 옆이 닿으면 옆으로 튕긴다. 차가 부서지거나 멈추지는 않는다. */
+  private touch(dt: number): void {
+    this.jolt = THREE.MathUtils.damp(this.jolt, 0, 5, dt);
+    for (const o of this.traffic) {
+      const ds = o.s - this.distance, side = this.lateral - o.lateral;
+      const over = (o.length + this.length) / 2 - Math.abs(ds), beside = o.width / 2 + this.halfWidth - Math.abs(side);
+      if (over <= 0 || beside <= 0) continue;
+      const closing = (this.speed - o.speed) * Math.sign(ds);
+      if (over < Math.max(closing, 0) * dt * 2 + 0.5 && beside > 0.2) {
+        this.jolt = Math.max(this.jolt, Math.min(1, closing / 25));
+        this.distance -= over * Math.sign(ds);
+        if (closing <= 0) continue;
+        if (ds > 0) {
+          o.speed += Math.min(closing * 0.6, PUSH);
+          this.speed = Math.min(this.speed, Math.max(0, o.speed - 1));
+          this.targetSpeed = Math.min(this.targetSpeed, this.speed);
+        } else o.speed = this.speed;
+      } else {
+        const dir = Math.sign(side) || 1;
+        this.jolt = Math.max(this.jolt, 0.25);
+        this.lateral += dir * beside * 0.6;
+        o.shove -= dir * beside * 0.4;
+        o.lateral -= dir * beside * 0.4;
+        this.speed = THREE.MathUtils.damp(this.speed, Math.min(this.speed, o.speed), 0.8, dt);
+        if (Math.sign(this.heading) === dir) this.heading = THREE.MathUtils.damp(this.heading, 0, 6, dt); // +heading은 왼쪽
+      }
+    }
   }
 
   private place(): void {

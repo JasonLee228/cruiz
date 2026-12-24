@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './world/fog'; // 재질을 만들기 전에 안개 셰이더를 바꿔 둔다
 import { Car } from './car/car';
+import { trafficSize, TrafficView } from './car/trafficModels';
 import { CARS, getSpec, modelReady } from './car/models';
 import { CameraRig } from './car/camera';
 import { Input } from './input';
@@ -15,6 +16,7 @@ import { createPost } from './post';
 import { Quality } from './quality';
 import { mapAt, mapStart, type MapId } from './world/path';
 import { Sound } from './audio';
+import { Traffic } from './world/traffic';
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false }); // 장면은 post.ts의 MSAA 버퍼에 그린다
@@ -30,6 +32,11 @@ const rocksReady = loadRocks(); // 차와 함께 받는다
 await modelReady(getSpec(loadCarId()));
 const car = new Car(loadCarId() ?? undefined);
 scene.add(car.object);
+const traffic = new Traffic(trafficSize);
+const trafficView = new TrafficView(traffic);
+car.traffic = traffic.same;
+/** 다른 차 모델이 다 준비됐는지. 그 전에는 빈 도로를 달린다. */
+let trafficReady = false;
 const rig = new CameraRig();
 const input = new Input(canvas);
 const post = createPost(renderer, scene, rig.camera);
@@ -173,6 +180,7 @@ function changeMap(map: MapId): void {
     skipped += to - car.distance;
     car.distance = to;
     world.clear();
+    traffic.clear();
     moving = 'building';
   }, 300); // style.css의 #map-cover 전환 시간
 }
@@ -261,27 +269,36 @@ async function warmUp(): Promise<void> {
 }
 
 /**
- * 첫 화면이 뜬 뒤, 아직 안 나온 것(밤, 운전석, 터널, 도시)을 뒤에서 준비한다.
- * 셰이더가 다 만들어진 다음 화면 밖에서 한 번씩 그려 두므로 처음 만날 때 멈칫하지 않는다.
+ * group의 셰이더를 다 만든 다음 화면 밖에서 낮과 밤, 밖과 운전석을 한 번씩 그려 둔다. 처음 만날 때 멈칫하지 않는다.
+ * setup은 그리기 직전마다 부른다.
  */
-async function prepareRest(): Promise<void> {
-  const samples = Landmarks.samples().add(roadsideSamples());
-  samples.traverse((o) => { o.frustumCulled = false; });
-  samples.visible = false;
-  scene.add(samples);
-  await Promise.all([compileFor(1), compileFor(0), post.compileEffects()]);
+async function rehearse(group: THREE.Group, setup = (): void => {}): Promise<void> {
+  group.visible = false;
+  scene.add(group);
+  await Promise.all([compileFor(1), compileFor(0)]);
   for (const night of [0, 1]) for (const cockpit of [false, true]) {
     await new Promise(requestAnimationFrame);
     const inside = car.setCockpit(cockpit);
     car.setNight(night);
-    samples.visible = true;
+    setup();
+    group.visible = true;
     post.rehearse();
-    samples.visible = false;
+    group.visible = false;
     car.setCockpit(inside);
     car.setNight(sky.night);
   }
+}
+
+/** 첫 화면이 뜬 뒤, 아직 안 나온 것(밤, 운전석, 터널, 도시, 다른 차)을 뒤에서 준비한다. */
+async function prepareRest(): Promise<void> {
+  const samples = Landmarks.samples().add(roadsideSamples());
+  samples.traverse((o) => { o.frustumCulled = false; });
+  await Promise.all([rehearse(samples), post.compileEffects()]);
   scene.remove(samples);
   disposeGroup(samples);
+  await trafficView.build();
+  await rehearse(trafficView.group, () => trafficView.rehearse());
+  trafficView.group.visible = trafficReady = true;
 }
 
 const clock = new THREE.Clock();
@@ -304,6 +321,7 @@ function frame(): void {
   } else {
     car.update(dt, input.state);
     world.update(car.z);
+    if (started && trafficReady) traffic.update(dt, car.vehicle);
   }
   if (!moving) syncMap();
   sky.update(dt, car.object.position);
@@ -311,6 +329,7 @@ function frame(): void {
   syncTheme();
   car.setNight(sky.night);
   rig.update(dt, car, elapsed);
+  if (trafficReady) trafficView.update(rig.camera);
   if (rig.settled) world.behind = 1;
   sky.aim(rig.camera);
   sound.update(car.speed, car.gearbox, sky.night);
@@ -332,7 +351,7 @@ function frame(): void {
 if (import.meta.env.PROD) watchForUpdate();
 
 // 테스트·스크린샷용 훅
-(window as unknown as { cruiz: unknown }).cruiz = { car, sky, rig, start, quality, renderer, input, world, sound };
+(window as unknown as { cruiz: unknown }).cruiz = { car, sky, rig, start, quality, renderer, input, world, sound, traffic };
 
 // 첫 화면에 필요한 것(약 1.5MB)만 받고 시작한다. 나머지는 달리는 동안 이어서 받는다.
 void warmUp().then(async () => {

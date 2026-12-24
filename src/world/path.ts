@@ -62,6 +62,9 @@ export function roadHalf(z: number): number {
 export function railAt(z: number): number {
   return roadHalf(z) + 0.9;
 }
+/** 반대편 차로: 우리 길이 넓어지는 만큼 함께 넓어진다 */
+export const otherHalf = (z: number): number => CITY_HALF_WIDTH * wideAt(z);
+export const otherCentre = (z: number): number => -(railAt(z) + 1.5 + otherHalf(z));
 
 /**
  * 도로 중심 x. 해안도로는 큰 굽이 + 작은 굽이를 겹쳐 자연스러운 곡선을 만든다.

@@ -163,8 +163,8 @@ export interface CarModel {
 }
 
 /** 차 밑 그늘. 하늘빛이 차에 가려 어두워지는 자리로, 햇빛 그림자와 별개다. */
-let blob: THREE.CanvasTexture | undefined;
-function contactShadow(spec: CarSpec): THREE.Mesh {
+let blob: THREE.MeshBasicMaterial | undefined;
+export function shadeMaterial(): THREE.MeshBasicMaterial {
   if (!blob) {
     const c = document.createElement('canvas');
     c.width = 64; c.height = 128;
@@ -172,12 +172,12 @@ function contactShadow(spec: CarSpec): THREE.Mesh {
     x.filter = 'blur(7px)';
     x.fillStyle = '#000';
     x.fillRect(14, 14, 36, 100);
-    blob = new THREE.CanvasTexture(c);
+    blob = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   }
-  const m = new THREE.Mesh(
-    new THREE.PlaneGeometry(spec.width * 1.55, spec.length * 1.24).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
-  );
+  return blob;
+}
+function contactShadow(spec: CarSpec): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(spec.width * 1.55, spec.length * 1.24).rotateX(-Math.PI / 2), shadeMaterial());
   m.position.y = 0.015;
   return m;
 }

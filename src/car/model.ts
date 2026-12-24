@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { asset } from '../asset';
-import { reflect } from '../world/light';
+import { reflect } from '../world/reflect'; // 워커에서도 쓰므로 사진을 받는 light.ts는 부르지 않는다
 import { SURFACE } from './paint';
 
 /**
@@ -41,10 +41,10 @@ const loading = new Map<string, Promise<void>>();
 export const carMesh = (id: string): CarMesh | undefined => loaded.get(id);
 
 /** 모델 파일을 받는다. 실패하면 다음에 고를 때 다시 받는다. */
-export function loadCar(id: string): Promise<void> {
+export function loadCar(id: string, url = asset(`cars/${id}.car`)): Promise<void> {
   let p = loading.get(id);
   if (!p) {
-    p = fetch(asset(`cars/${id}.car`))
+    p = fetch(url)
       .then((r) => { if (!r.ok || !r.body) throw new Error(`${r.status}`); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); })
       .then((b) => { loaded.set(id, parse(b)); });
     p.catch(() => loading.delete(id));
@@ -100,7 +100,7 @@ const MAX = 40;
 /** 차체 위에 얇게 붙은 글자와 띠. 멀리서 차체를 성기게 그리면(lod.ts) 몇 mm 묻히므로 깊이만 살짝 앞으로 당긴다. */
 const DECALS = ['stripe', 'ink', 'chrome'];
 /** 재질 번호로 색과 광택을 찾는 재질 두 벌: 불투명한 곳과 유리 */
-export function carMaterials(mesh: CarMesh, look: Look, glow: { value: number }): { body: THREE.MeshPhysicalMaterial; wheel: THREE.MeshPhysicalMaterial; glass: THREE.MeshPhysicalMaterial } {
+export function carMaterials(mesh: Pick<CarMesh, 'mats'>, look: Look, glow: { value: number }): { body: THREE.MeshPhysicalMaterial; wheel: THREE.MeshPhysicalMaterial; glass: THREE.MeshPhysicalMaterial } {
   const tone = Array.from({ length: MAX }, () => new THREE.Vector4(0, 0, 0, 0));
   const finish = Array.from({ length: MAX }, () => new THREE.Vector4(1, 0, 0, 0));
   const raise = Array.from({ length: MAX }, (_, i) => (DECALS.includes(mesh.mats[i]) ? 0.008 : 0));

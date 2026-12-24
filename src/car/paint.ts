@@ -9,6 +9,8 @@ export const GLASS: Finish = { c: '#0b0f12', r: 0.04 };
 export const RUBBER: Finish = { c: '#0d0d0e', r: 0.55 };
 export const PLASTIC: Finish = { c: '#17181a', r: 0.62 };
 export const GAP: Finish = { c: '#050506', r: 0.7, h: 0 };
+/** 탄소섬유. 거칠기 0은 셰이더에게 직조 무늬를 그리라는 표시다 */
+export const CARBON: Finish = { c: '#ffffff', r: 0 };
 /** 작은 부품이 통째로 가져다 쓰는 단색 칸 */
 export const SWATCHES = {
   paint: null as Finish | null, upper: null as Finish | null,
@@ -20,12 +22,16 @@ export const SWATCHES = {
   amber: { c: '#b4540a', r: 0.1, glow: 0.12 } as Finish, cream: { c: '#e9e3d2', r: 0.35 } as Finish,
   gloss: { c: '#0a0b0d', r: 0.16 } as Finish, drl: { c: '#f4f8ff', r: 0.1, glow: 1 } as Finish,
   tail: { c: '#ff2413', r: 0.1, glow: 1 } as Finish, seat: { c: '#2b2b2f', r: 0.7 } as Finish,
-  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish, rim: { c: '#a5101a', r: 0.26, m: 0.55 } as Finish,
+  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish, rim: { c: '#8c0c15', r: 0.24, m: 0.6 } as Finish,
   yellow: { c: '#d9a208', r: 0.35 } as Finish, white: { c: '#e6e7e6', r: 0.4 } as Finish,
+  carbon: CARBON, disc: { c: '#9a9da0', r: 0.42, m: 1 } as Finish,
 };
 export type Swatch = keyof typeof SWATCHES;
 export type View = 'side' | 'front' | 'rear' | 'top';
 export type Pt = [number, number];
+
+/** 스스로 빛나거나 유리 속에 든 재질. 구석이라고 어둡게 하지 않는다 */
+export const LIT = new Set<Swatch>(['lamp', 'bowl', 'red', 'amber', 'drl', 'tail', 'mirror', 'chrome', 'gunmetal']);
 
 const CELL = 48;
 
@@ -38,16 +44,17 @@ export class Paint {
   private color: CanvasRenderingContext2D;
   private surf: CanvasRenderingContext2D;
   private k: number;
-  private w = 2048;
+  private w: number;
   private hgt: number;
   private origin: Record<View, Pt>;
   private readonly swatches: Swatch[] = Object.keys(SWATCHES) as Swatch[];
 
-  constructor(private len: number, private wid: number, private top: number, paint: Finish, upper: Finish) {
-    this.k = 2048 / Math.max(len, wid * 2 + 0.05);
+  constructor(private len: number, private wid: number, private top: number, paint: Finish, upper: Finish, size = 2048) {
+    this.w = size;
+    this.k = size / Math.max(len, wid * 2 + 0.05);
     const row = Math.ceil(top * this.k);
-    this.hgt = Math.min(2048, CELL + row * 2 + Math.ceil((wid / 2) * this.k) + 12);
-    const fit = (2048 - CELL - 12) / (top * 2 + wid / 2);
+    this.hgt = Math.min(size, CELL + row * 2 + Math.ceil((wid / 2) * this.k) + 12);
+    const fit = (size - CELL - 12) / (top * 2 + wid / 2);
     if (this.k > fit) this.k = fit;
     const r = Math.ceil(top * this.k);
     this.origin = { side: [0, CELL], front: [0, CELL + r], rear: [Math.ceil(wid * this.k) + 8, CELL + r], top: [0, CELL + r * 2 + 10] };
@@ -163,14 +170,37 @@ export class Paint {
     }));
     body.onBeforeCompile = (s) => {
       s.uniforms.glow = glow;
+      s.vertexShader = s.vertexShader
+        .replace('void main() {', 'varying vec3 vAt; varying vec3 vFacing;\nvoid main() {\nvAt = position; vFacing = normal;');
       s.fragmentShader = s.fragmentShader
-        .replace('void main() {', 'uniform float glow;\nvoid main() {')
+        .replace('void main() {', `${SURFACE}\nvoid main() {`)
+        // color.r 손으로 넣은 그늘, color.g 주변에 가려 하늘빛이 덜 드는 정도 (shade.ts)
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= vColor.r;')
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          float carbon = 1.0 - smoothstep(0.006, 0.02, roughnessFactor);
+          if (carbon > 0.0) {
+            vec2 w = carbonWeave(vAt, vFacing, vViewPosition);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(w.x), carbon);
+            roughnessFactor = mix(roughnessFactor, w.y, carbon);
+          }`)
         .replace('#include <metalnessmap_fragment>', `
           float mg = texture2D(metalnessMap, vMetalnessMapUv).b * 2.0;
           float metalnessFactor = mg < 1.0 ? mg : 0.0;
           totalEmissiveRadiance += diffuseColor.rgb * max(mg - 1.0, 0.0) * glow;`)
+        // 메탈릭 도장의 알갱이: 투명막 아래 면만 알갱이마다 조금씩 다른 쪽을 본다
+        .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
+          if (metalnessFactor > 0.1 && metalnessFactor < 0.8) {
+            vec3 q = vAt * 700.0;
+            float seen = 1.0 - smoothstep(0.6, 2.2, length(fwidth(q)));
+            if (seen > 0.0) normal = normalize(normal + (hash3(floor(q)) - 0.5) * 0.5 * seen);
+          }`)
         // 투명 도장막은 매끈한 면(도장·유리·크롬)에만 얹는다. 고무와 플라스틱은 무광으로 남긴다.
-        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);');
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);')
+        .replace('#include <aomap_fragment>', `
+          reflectedLight.indirectDiffuse *= vColor.g;
+          float mirrorOpen = smoothstep(0.1, 0.9, vColor.g);
+          reflectedLight.indirectSpecular *= mirrorOpen;
+          clearcoatSpecularIndirect *= mirrorOpen;`);
     };
     const glass = reflect(new THREE.MeshPhysicalMaterial({ map, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, depthWrite: false }));
     glass.onBeforeCompile = (s) => {
@@ -183,6 +213,26 @@ export class Paint {
     return { body, glass, back };
   }
 }
+
+const SURFACE = /* glsl */ `
+uniform float glow;
+varying vec3 vAt; varying vec3 vFacing;
+vec3 hash3(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+/** 2x2 능직 탄소섬유. 가로 다발과 세로 다발이 보는 각도에 따라 번갈아 밝아진다. x 밝기, y 거칠기 */
+vec2 carbonWeave(vec3 at, vec3 facing, vec3 toEye){
+  vec3 f = abs(facing);
+  vec2 p = f.y > f.x && f.y > f.z ? at.xz : f.x > f.z ? at.zy : at.xy;
+  p = mat2(0.7071, 0.7071, -0.7071, 0.7071) * p / 0.011;
+  vec2 cell = floor(p);
+  float over = step(2.0, mod(cell.x + cell.y, 4.0));
+  vec2 q = fract(p) - 0.5;
+  vec3 e = normalize(toEye);
+  float lean = over > 0.5 ? e.x * 0.7 + e.y * 0.7 : e.y * 0.7 - e.x * 0.7;
+  float across = over > 0.5 ? q.x : q.y;
+  float shine = (0.25 + 0.75 * smoothstep(-0.5, 0.7, lean)) * (1.0 - 2.2 * across * across);
+  float seen = 1.0 - smoothstep(0.45, 1.3, max(fwidth(p.x), fwidth(p.y)));
+  return vec2(mix(0.018, 0.005 + 0.048 * shine, seen), 0.34);
+}`;
 
 /** 점을 잇는 선 (닫지 않음) */
 export function curve(pts: Pt[]): Path2D {

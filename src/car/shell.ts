@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Paint, Pt, Swatch, View } from './paint';
+import { LIT, type Paint, type Pt, type Swatch, type View } from './paint';
 import type { Row } from './sculpt';
 
 const PI2 = Math.PI / 2;
@@ -271,7 +271,7 @@ export class Parts {
     const v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {
       v.fromBufferAttribute(p, i);
-      this.vertex(v, n.getX(i), n.getY(i), n.getZ(i), uv, typeof shade === 'number' ? shade : shade(v));
+      this.vertex(v, n.getX(i), n.getY(i), n.getZ(i), uv, typeof shade === 'number' ? shade : shade(v), LIT.has(s) ? 0 : 1);
     }
     if (g.index) for (let i = 0; i < g.index.count; i++) this.idx.push(base + g.index.getX(i));
     else for (let i = 0; i < p.count; i++) this.idx.push(base + i);
@@ -284,11 +284,11 @@ export class Parts {
     return this.add(flipX(make()), s, shade);
   }
 
-  private vertex(p: THREE.Vector3, nx: number, ny: number, nz: number, uv: Pt, a: number): number {
+  private vertex(p: THREE.Vector3, nx: number, ny: number, nz: number, uv: Pt, a: number, open = 1): number {
     this.pos.push(p.x, p.y, p.z);
     this.nor.push(nx, ny, nz);
     this.uvs.push(...uv);
-    this.col.push(a, a, a);
+    this.col.push(a, 1, open);
     return this.pos.length / 3 - 1;
   }
 

@@ -1,9 +1,32 @@
+import { DRIVETRAINS } from '../car/gearbox';
 import { CARS, getSpec, type CarSpec } from '../car/models';
 
 const CAR_KEY = 'cruiz.car';
 
 export function loadCarId(): string | null {
   try { return localStorage.getItem(CAR_KEY); } catch { return null; }
+}
+
+/** 차의 옆모습 윤곽. 3D 모델과 같은 치수(m)로 그려 차종마다 실루엣이 다르다. 앞이 왼쪽. */
+function silhouette({ body, cabin, wheel }: CarSpec): string {
+  const line = cabin.line;
+  const [c0, c1] = [line[0], line[line.length - 1]];
+  const low = body.bottom + 0.06;
+  const over = [
+    ...body.top.filter(([z]) => z > body.front + 0.12 && z < c0[0] - 0.05),
+    ...line,
+    ...body.top.filter(([z]) => z > c1[0] + 0.05 && z < body.rear - 0.08),
+  ];
+  const hood = body.top[0][1], deck = body.top[body.top.length - 1][1];
+  const pts: [number, number][] = [[body.front + 0.06, low], [body.front, (low + hood) / 2], [body.front + 0.05, hood - 0.05], ...over, [body.rear - 0.03, deck - 0.04], [body.rear, (low + deck) / 2], [body.rear - 0.08, low]];
+  const at = ([z, y]: [number, number]): string => `${z.toFixed(2)} ${(2 - y).toFixed(2)}`;
+  const mid = (a: [number, number], b: [number, number]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  let d = `M${at(pts[0])}`;
+  for (let i = 1; i < pts.length - 1; i++) d += `Q${at(pts[i])} ${at(mid(pts[i], pts[i + 1]))}`;
+  d += `L${at(pts[pts.length - 1])}`;
+  for (const a of [...body.axles].reverse()) d += `L${at([a + body.arch, low])}A${body.arch} ${body.arch} 0 0 0 ${at([a - body.arch, low])}`;
+  const wheels = body.axles.map((a) => `<circle cx="${a}" cy="${2 - wheel.r}" r="${wheel.r - 0.03}"/><circle class="hub" cx="${a}" cy="${2 - wheel.r}" r="${wheel.rim * 0.62}"/>`).join('');
+  return `<svg viewBox="-2.4 0 4.8 2.02" aria-hidden="true"><path d="${d}Z"/>${wheels}</svg>`;
 }
 
 /**
@@ -33,7 +56,8 @@ export function mountCarPicker(containers: HTMLElement[], onChange: (spec: CarSp
       btn.className = 'car-option';
       btn.dataset.id = spec.id;
       btn.setAttribute('role', 'radio');
-      btn.textContent = spec.name;
+      const { max, tops } = DRIVETRAINS[spec.id];
+      btn.innerHTML = `${silhouette(spec)}<span class="name">${spec.name}</span><span class="spec">${Math.round(max * 3.6)} km/h · ${tops.length}단</span>`;
       btn.addEventListener('click', () => select(spec));
       container.appendChild(btn);
     }

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { light } from './light';
+import { HAZE_GLSL, hazeUniforms } from './light';
 import { noise2 } from './random';
 import { textures } from './textures';
 
@@ -57,9 +57,9 @@ export function buildMountains(): THREE.Mesh {
   material.onBeforeCompile = (s) => {
     s.uniforms.rockMap = { value: textures.rock };
     s.uniforms.rockNormal = { value: textures.rockNormal };
-    s.uniforms.haze = light.haze;
+    Object.assign(s.uniforms, hazeUniforms);
     s.vertexShader = `varying vec3 vP; varying vec3 vNw;\n${s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position; vNw = normal;')}`;
-    s.fragmentShader = `varying vec3 vP; varying vec3 vNw; uniform sampler2D rockMap; uniform sampler2D rockNormal; uniform vec3 haze;\n${s.fragmentShader
+    s.fragmentShader = `varying vec3 vP; varying vec3 vNw; uniform sampler2D rockMap; uniform sampler2D rockNormal; ${HAZE_GLSL}\n${s.fragmentShader
       .replace('#include <map_fragment>', `
         vec3 rk = texture2D(rockMap, vec2(vP.x + vP.z, vP.y * 1.6) / 150.0).rgb;
         float up = normalize(vNw).y;
@@ -72,8 +72,8 @@ export function buildMountains(): THREE.Mesh {
         vec2 dn = texture2D(rockNormal, vec2(vP.x + vP.z, vP.y * 1.6) / 110.0).xy * 2.0 - 1.0;
         normal = normalize(normal + (viewMatrix * vec4(dn.x, dn.y, dn.x, 0.0)).xyz * 0.5);`)
       .replace('#include <opaque_fragment>', `
-        float mist = mix(0.95, 0.34, smoothstep(-15.0, 130.0, vP.y));
-        outgoingLight = mix(outgoingLight, haze, mist);
+        float mist = mix(0.96, 0.2, smoothstep(-15.0, 105.0, vP.y));
+        outgoingLight = mix(outgoingLight, hazeColor(normalize(vP)), mist);
         #include <opaque_fragment>`)}`;
   };
   const mesh = new THREE.Mesh(g, material);

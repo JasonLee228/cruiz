@@ -35,8 +35,14 @@ export function buildWheel(p: Parts, r: number, w: number, rim: number, style: R
   p.add(lathe([[rim - 0.004, h * 0.7], [rim + 0.006, h * 0.9], [rim - 0.002, h * 0.93], [rim - 0.016, h * 0.88], [rim - 0.024, h * 0.7], [rim - 0.034, h * 0.3]], 48), metal);
   p.add(lathe([[rim - 0.034, h * 0.3], [rim - 0.05, -h * 0.75]], 32), 'steel', 0.25);
   p.add(lathe([[rim - 0.05, -h * 0.6], [0.02, -h * 0.6]], 24), 'under');
-  // 브레이크 디스크
-  if (style !== 'cap') p.add(lathe([[rim * 0.72, h * 0.02], [rim * 0.72, h * 0.06], [rim * 0.4, h * 0.06], [rim * 0.38, h * 0.22], [0.01, h * 0.22]], 36), 'steel', 0.7);
+  // 브레이크 디스크와 뚫린 구멍
+  if (style !== 'cap') {
+    p.add(lathe([[rim * 0.74, h * 0.0], [rim * 0.74, h * 0.05], [rim * 0.735, h * 0.06], [rim * 0.44, h * 0.06]], 48), 'disc');
+    p.add(lathe([[rim * 0.44, h * 0.06], [rim * 0.42, h * 0.2], [rim * 0.38, h * 0.24], [0.01, h * 0.24]], 32), 'under');
+    for (let i = 0; i < 90; i++) {
+      p.add(new THREE.CircleGeometry(0.0038, 6).rotateY(Math.PI / 2).translate(h * 0.063, rim * (0.5 + (i % 3) * 0.085), 0).rotateX((i / 90) * Math.PI * 2), 'under');
+    }
+  }
 
   const face = h * 0.78;
   if (style === 'cap') {
@@ -75,17 +81,34 @@ export function buildWheel(p: Parts, r: number, w: number, rim: number, style: R
     // 끝이 두 갈래로 갈라지는 가는 살 / 한쪽으로 휜 넓은 날과 밝게 깎은 가는 살
     if (style === 'fork') {
       const at = (rad: number, a: number, x: number): THREE.Vector3 => new THREE.Vector3(face - x, Math.cos(a0 + a) * rad, Math.sin(a0 + a) * rad);
-      const spoke = (path: THREE.Vector3[]): void => void p.add(rod(path, 0.0085, 0.013, new THREE.Vector3(1, 0, 0), 8, 3), 'rim');
+      const spoke = (path: THREE.Vector3[]): void => void p.add(rod(path, 0.011, 0.019, new THREE.Vector3(1, 0, 0), 10, 3), 'rim');
       // 옆 살과 가까운 곳에서 갈라져 테두리에 열두 쌍으로 닿는다
       for (const f of [1, -1]) {
         spoke([at(0.05, f * 0.1, 0.03), at(rim * 0.45, f * 0.13, 0.02), at(rim * 0.62, f * 0.16, 0.014), at(rim * 0.8, f * 0.1, 0.01), at(rim - 0.018, f * 0.07, 0.012)]);
         spoke([at(rim * 0.55, f * 0.15, 0.018), at(rim * 0.75, f * 0.3, 0.012), at(rim - 0.018, f * 0.42, 0.012)]);
       }
     }
-    else if (style === 'turbine') { arm(0.36, 0.018, 0.042, 'gunmetal'); arm(0.66, 0.008, 0.007, 'alloy'); arm(0.08, 0.008, 0.007, 'alloy'); }
+    else if (style === 'turbine') {
+      // 두 갈래로 벌어지는 검은 날 다섯 쌍. 바깥 얼굴만 밝게 깎았다
+      for (const f of [1, -1]) {
+        const at = (rad: number, a: number, x: number): THREE.Vector3 => new THREE.Vector3(face - x, Math.cos(a0 + a * f) * rad, Math.sin(a0 + a * f) * rad);
+        const blade = (deep: number, wide: number, thick: number, sw: Swatch): void => void p.add(rod([at(0.046, 0.18, deep + 0.022), at(rim * 0.42, 0.1, deep + 0.008), at(rim * 0.68, 0.17, deep), at(rim - 0.02, 0.3, deep + 0.004)], wide, thick, new THREE.Vector3(1, 0, 0), 10, 5), sw);
+        blade(0.026, 0.017, 0.021, 'gloss');
+        blade(0.006, 0.0135, 0.004, 'alloy');
+      }
+      // 쌍 사이를 채우는 가는 살
+      p.add(rod([0.05, rim * 0.5, rim - 0.02].map((rad, i) => new THREE.Vector3(face - 0.03 + i * 0.004, Math.cos(a0 + 0.628) * rad, Math.sin(a0 + 0.628) * rad)), 0.009, 0.014, new THREE.Vector3(1, 0, 0), 8, 4), 'gloss');
+    }
     else arm(0, 0.026, 0.034, 'alloy');
   }
   p.add(lathe([[0.062, face - 0.045], [0.064, face - 0.02], [0.056, face - 0.01], [0.036, face - 0.012], [0.032, face - 0.004], [0, face]], 28), metal);
+  if (style === 'fork') {
+    // 가운데를 조이는 큰 너트 하나
+    p.add(lathe([[0.05, face - 0.014], [0.05, face - 0.002], [0.043, face + 0.003], [0.038, face + 0.002]], 28), 'gloss');
+    p.add(new THREE.CylinderGeometry(0.034, 0.037, 0.026, 12, 1).toNonIndexed().rotateZ(-Math.PI / 2).translate(face + 0.006, 0, 0), 'plastic');
+    p.add(lathe([[0.024, face + 0.0195], [0.021, face + 0.021], [0.018, face + 0.012], [0, face + 0.012]], 20), 'steel');
+    return;
+  }
   p.add(lathe([[0.026, face - 0.004], [0.022, face + 0.003], [0, face + 0.004]], 20), 'plastic');
   for (let i = 0; i < 5; i++) p.add(new THREE.CylinderGeometry(0.007, 0.007, 0.012, 6).rotateZ(-Math.PI / 2).translate(face - 0.008, 0.046, 0).rotateX((i + 0.5) * Math.PI * 0.4), 'steel', 0.6);
 }

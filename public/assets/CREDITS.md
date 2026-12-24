@@ -7,15 +7,15 @@
 | 파일 | 원본 | 가공 |
 |---|---|---|
 | sky_day | kloofendal_48d_partly_cloudy_puresky | HDR 파노라마를 감마 2.2, 최대 밝기 4배로 압축 |
-| sky_sunset | belfast_sunset_puresky | 위와 같음 |
-| sky_night | qwantani_moonrise_puresky | 위와 같음 |
+| sky_sunset | kloppenheim_06_puresky | 위와 같고, 노을빛으로 색을 보정 |
+| sky_night | qwantani_moonrise_puresky, 별과 은하수는 qwantani_night_puresky | 위와 같고, 두 하늘을 합성 |
 | grass, grass_n | forrest_ground_01 | 색·법선 축소 |
 | moss | rocky_terrain_02 | 색 축소 |
 | gravel | grass_path_2 | 색 축소 |
 | rock, rock_n | rock_face_03 | 색·법선 축소 |
 | sand | coast_sand_01 | 색 축소 |
 | asphalt, asphalt_n | asphalt_04 | 색·법선 축소 |
-| plants, plants_n | island_tree_01, jacaranda_tree, tree_small_02, fir_tree_01, fir_sapling_medium, searsia_burchellii, searsia_lucida, wild_rooibos_bush, grass_medium_01 | 3D 모델을 여덟 방향에서 찍어 한 장으로 모음 |
+| plants, plants_n | island_tree_01, jacaranda_tree, tree_small_02, fir_tree_01, fir_sapling_medium, searsia_burchellii, searsia_lucida, wild_rooibos_bush, grass_medium_01 | 3D 모델을 여덟 방향에서 찍어 한 장으로 모음. 들꽃 여덟 칸은 직접 그림 |
 | rocks.bin, rocks, rocks_n | namaqualand_cliff_01, namaqualand_cliff_02, mountainside, namaqualand_boulder_02, namaqualand_boulder_04 | 삼각형을 줄이고 사진을 한 장으로 모음 |
 | water_n | 직접 생성 | 물결 높이를 계산해 만든 법선 |
 

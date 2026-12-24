@@ -61,7 +61,8 @@ const hud = document.getElementById('hud')!;
 const hudSpeed = document.getElementById('hud-speed')!;
 const hudGear = document.getElementById('hud-gear')!;
 const hudGearUnit = hudGear.nextElementSibling as HTMLElement;
-const hudRev = document.getElementById('hud-rev')!;
+const hudRev = document.getElementById('hud-rev') as unknown as SVGPathElement;
+let shownRev = '';
 const hudDistance = document.getElementById('hud-distance')!;
 const hudMode = document.getElementById('hud-mode')!;
 const startScreen = document.getElementById('start')!;
@@ -80,6 +81,8 @@ const COPY = {
   sunset: ['A Softer Way to Anywhere', 'No destinations. Just good roads.'],
   night: ['Same Roads, New Feelings.', 'Day, sunset, or night — the road is always yours.'],
 } as const;
+/** 시작 화면 구도: 낮에는 차 앞모습, 노을과 밤에는 해와 불빛을 마주 보는 뒷모습 */
+const SHOW_ANGLE = { day: -0.75, sunset: -2.35, night: -2.5 } as const;
 let shownPhase = '';
 function syncTheme(): void {
   const phase = sky.phase;
@@ -88,6 +91,7 @@ function syncTheme(): void {
   document.body.dataset.phase = phase;
   [heroTitle.textContent, heroSub.textContent] = COPY[phase];
   document.querySelectorAll<HTMLElement>('[data-theme-set]').forEach((b) => b.classList.toggle('active', b.dataset.themeSet === phase));
+  rig.showTarget = SHOW_ANGLE[phase];
   phaseIcon.setAttribute('href', `#icon-${phase}`);
 }
 document.querySelectorAll<HTMLElement>('[data-theme-set]').forEach((b) =>
@@ -160,6 +164,8 @@ car.targetSpeed = 12;
 function start(): void {
   if (started) return;
   started = true;
+  rig.begin();
+  document.body.classList.add('driving');
   startScreen.classList.add('hidden');
   hud.hidden = false;
   garage.hidden = false;
@@ -230,11 +236,14 @@ function frame(): void {
   syncTheme();
   car.setNight(sky.night);
   rig.update(dt, car, elapsed);
+  if (rig.settled) world.behind = 1;
+  sky.aim(rig.camera);
   sound.update(car.speed, car.gearbox, sky.night);
 
   setText(hudSpeed, Math.round(car.speed * 3.6).toString());
   setText(hudGear, String(car.gearbox.gear));
-  hudRev.style.transform = `scaleX(${car.gearbox.rev.toFixed(2)})`;
+  const rev = (100 - Math.min(car.gearbox.rev, 1) * 100).toFixed(0);
+  if (rev !== shownRev) hudRev.style.strokeDashoffset = shownRev = rev;
   setText(hudGearUnit, ['▼', '단', '▲'][car.gearbox.recent + 1]);
   setText(hudDistance, (car.distance / 1000).toFixed(1));
 

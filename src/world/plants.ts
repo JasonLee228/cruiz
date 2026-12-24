@@ -19,6 +19,7 @@ const CELLS = {
   bushA: { x: 0, y: 1822, w: 240, h: 136, aspect: 1.755 },
   bushC: { x: 1920, y: 1822, w: 144, h: 72, aspect: 2.001 },
   grass: { x: 0, y: 1962, w: 300, h: 146, aspect: 2.058 },
+  flower: { x: 2400, y: 1962, w: 84, h: 146, aspect: 0.575 },
 } satisfies Record<string, Cell>;
 export type PlantKind = keyof typeof CELLS;
 
@@ -27,6 +28,7 @@ export interface Plant {
   x: number; y: number; z: number;
   /** 높이 (m) */
   height: number;
+  /** 풀과 꽃은 회전 대신 0..1 값으로 여덟 그림 중 하나를 고른다 */
   rot: number;
   /** 색 흔들기 (1 = 그대로) */
   tint: [number, number, number];
@@ -125,7 +127,7 @@ export function buildPlants(list: Plant[], castShadow: boolean): THREE.Mesh | nu
     const c = CELLS[p.kind];
     pos.set([p.x, p.y, p.z, p.height], i * 4);
     rect.set([c.x / ATLAS_W, c.y / ATLAS_H, c.w / ATLAS_W, c.h / ATLAS_H], i * 4);
-    tint.set([...p.tint, p.kind === 'grass' ? -(Math.floor(p.rot * 1000) % 8) - 0.5 : p.rot], i * 4);
+    tint.set([...p.tint, p.kind === 'grass' || p.kind === 'flower' ? -Math.floor(p.rot * 8) - 0.5 : p.rot], i * 4);
     box.expandByPoint(v.set(p.x, p.y, p.z));
     tallest = Math.max(tallest, p.height * Math.max(1, c.aspect));
   });

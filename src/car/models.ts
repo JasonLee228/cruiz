@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { buildCockpit, type Cockpit, type Trim } from './cockpit';
 import { buildExterior } from './exterior';
+import { GTI_ROWS } from './gti';
 import { RS_ROWS } from './rs';
 import type { Body, Cabin, Carved } from './shell';
 import type { Rim } from './wheel';
@@ -59,23 +60,17 @@ export const CARS: CarSpec[] = [
     id: 'hatch', name: 'Hatchback', color: '#9c0a0f', metal: 0.3, clear: true,
     length: 4.29, width: 1.79,
     body: {
-      front: -2.14, rear: 2.14, width: 1.76, bottom: 0.19, mid: 0.52,
-      top: [[-2.14, 0.8], [-1.95, 0.86], [-1.6, 0.925], [-1.2, 0.97], [-0.9, 0.99], [0, 1.0], [1.4, 1.03], [2.14, 1.045]],
-      nose: { across: 0.72, down: 0.14, p: 2.5 }, tail: { across: 0.46, down: 0.16, p: 2.8 },
-      noseLine: [[0.19, 0.07], [0.3, 0.01], [0.42, 0], [0.58, 0.015], [0.72, 0.05], [0.86, 0.14], [0.98, 0.2]],
-      tailLine: [[0.19, 0.09], [0.38, 0.02], [0.55, 0], [0.8, 0.045], [1.03, 0.1]],
-      side: [[0, 0.93], [0.12, 0.965], [0.35, 0.985], [0.6, 0.995], [0.74, 1], [0.8, 0.975], [1, 0.93]],
-      shoulder: 0.84, square: 2.8, flare: 0.02, arch: 0.372, axles: [-1.29, 1.337], wheelR: 0.333,
-      bulge: { x: 0.5, w: 0.13, h: 0.016 },
-      folds: [{ line: [[-1.75, 0.8], [0, 0.825], [1.95, 0.84]], depth: 0.016, fade: 0.2 }, { line: [[-1.0, 0.33], [0, 0.36], [1.05, 0.4]], depth: 0.016, fade: 0.14 }],
-      dents: [{ end: -1, at: [0.4, 0.6], r: [0.3, 0.06], depth: 0.012 }, { end: 1, at: [0, 0.72], r: [0.6, 0.1], depth: 0.012 }],
+      front: -2.14, rear: 2.14, width: 1.78, bottom: 0.17,
+      top: [[-2.14, 0.78], [-1.6, 0.88], [-0.95, 0.965], [0, 0.985], [1.4, 1.02], [2.14, 1.03]],
+      arch: 0.365, axles: [-1.28, 1.347], wheelR: 0.325, rows: GTI_ROWS,
     },
+    // 운전석에서 보이는 기둥과 천장 자리
     cabin: {
-      line: [[-1.08, 0.94], [-0.68, 1.18], [-0.32, 1.36], [-0.08, 1.43], [0.2, 1.462], [0.6, 1.458], [1.05, 1.42], [1.48, 1.36], [1.64, 1.287], [1.84, 1.13], [2.0, 0.97]],
-      width: 0.9, tumble: 0.22, bow: [0.2, 0.14], bend: 2.4, corner: 0.1,
+      line: [[-0.96, 0.95], [-0.6, 1.17], [-0.2, 1.385], [0, 1.43], [0.25, 1.453], [0.6, 1.455], [1.05, 1.435], [1.45, 1.395], [1.64, 1.345], [1.8, 1.2], [1.96, 0.97]],
+      width: 0.89, tumble: 0.23, bow: [0.18, 0.12], bend: 2.4, corner: 0.09,
     },
     glassView: ['top', 'rear'],
-    wheel: { r: 0.333, width: 0.235, rim: 0.247, style: 'turbine' },
+    wheel: { r: 0.325, width: 0.235, rim: 0.245, style: 'turbine' },
     trim: { dash: '#2a2b2f', panel: '#23262b', seat: '#232326', accent: '#b3222a' },
     seatZ: 0.28, eyeDrop: 0.18,
   },

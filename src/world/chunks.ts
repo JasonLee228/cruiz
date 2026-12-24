@@ -13,7 +13,6 @@ import { waterMaterial } from './water';
 
 const CHUNK_LENGTH = 80;
 const CHUNKS_AHEAD = 9;
-const CHUNKS_BEHIND = 1;
 const ROAD_STEP = 2;
 const ROWS = CHUNK_LENGTH / ROAD_STEP;
 /** 풀은 이 청크 거리 안에서만 그린다 */
@@ -185,9 +184,9 @@ function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]>
   const add = (kind: PlantKind, x: number, z: number, height: number, sink = 0.15) => {
     const y = terrainY(x, z);
     if (y < waterY(z) + 1.6) return;
-    list.push({ kind, x, y: y - sink, z, height, rot: rand() * Math.PI * 2, tint: tint(rand, 0.35) });
+    list.push({ kind, x, y: y - sink, z, height, rot: rand() * Math.PI * 2, tint: tint(rand, 0.4) });
   };
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 190; i++) {
     if (i % 50 === 0) yield;
     const z = z0 - rand() * CHUNK_LENGTH;
     const left = rand() < 0.8;
@@ -197,13 +196,13 @@ function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]>
     if (left && cliffAt(z) > 0.2 && d < 17) continue;
     const x = roadX(z) + (left ? -d : d) * Math.hypot(roadDX(z), 1);
     const fir = noise2(x / 70 + 200, z / 70) > (left ? 0.5 : 0.75);
-    if (!left && noise2(x / 40, z / 40 + 90) < 0.42) continue;
+    if (!left && noise2(x / 40, z / 40 + 90) < 0.36) continue;
     const r = rand();
     if (fir) add(r < 0.45 ? 'firA' : r < 0.75 ? 'firB' : 'firC', x, z, r < 0.45 ? 13 + rand() * 7 : r < 0.75 ? 10 + rand() * 5 : 6 + rand() * 4);
     else add(r < 0.4 ? 'oak' : r < 0.75 ? 'wide' : 'round', x, z, r < 0.4 ? 6 + rand() * 3.5 : r < 0.75 ? 8 + rand() * 5 : 6.5 + rand() * 3);
   }
   yield;
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 90; i++) {
     const z = z0 - rand() * CHUNK_LENGTH;
     const left = rand() < 0.55;
     const d = (left ? 7.6 : 8.2) + Math.pow(rand(), 1.6) * 30;
@@ -218,20 +217,28 @@ function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]>
 /** 길가 풀. 가까운 청크에서만 보인다. */
 function* scatterGrass(z0: number, rand: () => number): Generator<void, Plant[]> {
   const list: Plant[] = [];
-  for (let i = 0; i < 1500; i++) {
+  for (let i = 0; i < 2300; i++) {
     if (i % 100 === 0) yield;
     const z = z0 - rand() * CHUNK_LENGTH;
     const side = rand() < 0.5 ? -1 : 1;
     const d = 5.5 + Math.pow(rand(), 1.7) * 17;
     if (inTunnel(z, 2)) continue;
     // 도로 가까이는 듬성듬성
-    if (d < 7.5 && rand() < 0.6) continue;
+    if (d < 7.2 && rand() < 0.6) continue;
     const x = roadX(z) + side * d * Math.hypot(roadDX(z), 1);
     const y = terrainY(x, z);
     if (y < waterY(z) + 3) continue;
     const dry = noise2(x / 12 + 60, z / 12);
+    // 들꽃: 넓은 얼룩마다 한두 가지 색이 무리 지어 핀다
+    const bloom = noise2(x / 17 + 300, z / 17);
+    if (bloom > 0.56 && rand() < (bloom - 0.5) * 3) {
+      const patch = Math.floor(noise2(x / 60 + 500, z / 60) * 13) + (rand() < 0.25 ? 3 : 0);
+      const b = 0.75 + rand() * 0.25;
+      list.push({ kind: 'flower', x, y: y - 0.04, z, height: 0.45 + rand() * 0.35, rot: (patch % 8 + 0.5) / 8, tint: [b, b, b] });
+      continue;
+    }
     const k = 0.8 + rand() * 0.45;
-    list.push({ kind: 'grass', x, y: y - 0.05, z, height: 0.3 + rand() * 0.3 + dry * 0.25, rot: rand() * 8, tint: [k * (0.95 + dry * 0.75), k * (1.1 + dry * 0.15), k * 0.9] });
+    list.push({ kind: 'grass', x, y: y - 0.05, z, height: 0.3 + rand() * 0.3 + dry * 0.25, rot: rand(), tint: [k * (0.72 + dry * 0.5), k * (0.92 + dry * 0.14), k * 0.62] });
   }
   return list;
 }
@@ -355,6 +362,8 @@ const lampPole = ((): THREE.BufferGeometry => {
 })();
 const lampLens = new THREE.BoxGeometry(0.66, 0.04, 0.22).rotateZ(-0.05).translate(-2.28, 7.555, 0);
 
+const reflector = new THREE.BoxGeometry(0.03, 0.07, 0.09).translate(0, 0.9, 0);
+
 /** 가드레일(W자 단면), 가로등, 급커브 표지판 */
 function* buildRoadside(group: THREE.Group, z0: number): Steps {
   const metal: THREE.BufferGeometry[] = [];
@@ -388,6 +397,8 @@ function* buildRoadside(group: THREE.Group, z0: number): Steps {
     const plate = new THREE.Mesh(put(signPlate, z0 - 10, side * (ROAD_HALF_WIDTH + 1.9)), signMaterial);
     group.add(plate);
   }
+  // 가드레일 위 반사판. 밤길에 굽이를 미리 알려 준다
+  for (let s = 0; s < CHUNK_LENGTH; s += 12) for (const side of [-1, 1]) lenses.push(put(reflector, z0 - s, side * (RAIL_LATERAL - 0.02)));
   yield;
   const merged = mergeGeometries(metal);
   metal.forEach((g) => g.dispose());
@@ -462,11 +473,14 @@ export class ChunkManager {
   private chunks = new Map<number, Chunk>();
   private building: Chunk | null = null;
 
+  /** 차 뒤로 남겨 두는 청크 수. 시작 화면은 차를 앞에서 비춰 뒤쪽 길이 보인다. */
+  behind = 4;
+
   constructor(private scene: THREE.Scene) {}
 
   update(carZ: number): void {
     const current = Math.floor(-carZ / CHUNK_LENGTH);
-    const min = current - CHUNKS_BEHIND;
+    const min = current - this.behind;
     const max = current + CHUNKS_AHEAD;
 
     // 첫 프레임은 전부, 그 뒤로는 한 청크를 여러 프레임에 나눠 만든다 (달리는 중에 끊기지 않게)

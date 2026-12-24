@@ -31,7 +31,8 @@ src/
   car/models.ts     차 5종의 치수와 색
   car/shell.ts      차체 곡면을 만드는 함수와 부품 조립
   car/paint.ts      도장 그림: 창문, 문틈, 등화류를 미터 좌표로 그려 차체에 투영
-  car/sculpt.ts     점을 놓아 빚는 차체 곡면 / rs.ts 스포츠, gti.ts 해치백의 점 / shade.ts 구석 그늘
+  car/model.ts      스포츠, 해치백 모델 파일(public/assets/cars/*.car)을 읽고 재질을 입힘
+  car/shade.ts      나머지 차의 구석 그늘
   car/exterior.ts   차종별 겉모습 / wheel.ts 바퀴 / cockpit.ts 운전석
   car/camera.ts     카메라 모드
   car/gearbox.ts    차종별 구동계 (엔진 힘, 변속, 공기저항, 엔진브레이크)

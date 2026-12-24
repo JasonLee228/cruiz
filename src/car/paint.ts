@@ -9,29 +9,24 @@ export const GLASS: Finish = { c: '#0b0f12', r: 0.04 };
 export const RUBBER: Finish = { c: '#0d0d0e', r: 0.55 };
 export const PLASTIC: Finish = { c: '#17181a', r: 0.62 };
 export const GAP: Finish = { c: '#050506', r: 0.7, h: 0 };
-/** 탄소섬유. 거칠기 0은 셰이더에게 직조 무늬를 그리라는 표시다 */
-export const CARBON: Finish = { c: '#ffffff', r: 0 };
 /** 작은 부품이 통째로 가져다 쓰는 단색 칸 */
 export const SWATCHES = {
   paint: null as Finish | null, upper: null as Finish | null,
   chrome: CHROME, plastic: PLASTIC, under: { c: '#060607', r: 0.95 } as Finish, glass: GLASS,
   tyre: { c: '#121213', r: 0.9 } as Finish, alloy: { c: '#a9adb2', r: 0.28, m: 0.9 } as Finish,
-  gunmetal: { c: '#34373b', r: 0.35, m: 0.85 } as Finish, steel: { c: '#8b8d8f', r: 0.35, m: 1 } as Finish,
+  steel: { c: '#8b8d8f', r: 0.35, m: 1 } as Finish,
   caliper: { c: '#a81414', r: 0.35 } as Finish, lamp: { c: '#fff6e2', r: 0.06, glow: 1 } as Finish,
   bowl: { c: '#c3c8cc', r: 0.16, m: 0.9 } as Finish, red: { c: '#8f0d0a', r: 0.08, glow: 0.75 } as Finish,
   amber: { c: '#b4540a', r: 0.1, glow: 0.12 } as Finish, cream: { c: '#e9e3d2', r: 0.35 } as Finish,
-  gloss: { c: '#0a0b0d', r: 0.16 } as Finish, drl: { c: '#f4f8ff', r: 0.1, glow: 1 } as Finish,
-  tail: { c: '#ff2413', r: 0.1, glow: 1 } as Finish, seat: { c: '#2b2b2f', r: 0.7 } as Finish,
-  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish, rim: { c: '#8c0c15', r: 0.24, m: 0.6 } as Finish,
-  yellow: { c: '#d9a208', r: 0.35 } as Finish, white: { c: '#e6e7e6', r: 0.4 } as Finish,
-  carbon: CARBON, disc: { c: '#9a9da0', r: 0.42, m: 1 } as Finish,
+  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish,
+  disc: { c: '#9a9da0', r: 0.42, m: 1 } as Finish,
 };
 export type Swatch = keyof typeof SWATCHES;
 export type View = 'side' | 'front' | 'rear' | 'top';
 export type Pt = [number, number];
 
 /** 스스로 빛나거나 유리 속에 든 재질. 구석이라고 어둡게 하지 않는다 */
-export const LIT = new Set<Swatch>(['lamp', 'bowl', 'red', 'amber', 'drl', 'tail', 'mirror', 'chrome', 'gunmetal']);
+export const LIT = new Set<Swatch>(['lamp', 'bowl', 'red', 'amber', 'mirror', 'chrome']);
 
 const CELL = 48;
 
@@ -101,16 +96,6 @@ export class Paint {
 
   fill(p: Path2D, f: Finish): void { this.apply(f, (c) => c.fill(p)); }
   line(p: Path2D, width: number, f: Finish): void { this.apply(f, (c) => { c.lineWidth = width; c.stroke(p); }); }
-  /**
-   * 차체를 뚫는다. 0이면 구멍, 0과 1 사이면 그 진하기의 유리가 된다.
-   * 차체는 이 자리를 그리지 않고, 유리는 뒤에 따로 겹쳐 그린다 (Exterior.glass).
-   */
-  cut(q: Path2D, tint = '0,0,0', alpha = 0): void {
-    this.apply({ c: '#000', r: 0.04 }, (c) => {
-      if (c === this.color) { c.globalCompositeOperation = 'destination-out'; c.fill(q); c.globalCompositeOperation = 'source-over'; c.fillStyle = `rgba(${tint},${alpha})`; }
-      c.fill(q);
-    });
-  }
   /** 거칠기는 그대로 두고 색만 어둡게 덧칠한다 */
   shade(p: Path2D, c: string | CanvasGradient): void { this.color.fillStyle = c; this.color.fill(p); }
   /** 문틈·보닛 틈: 가는 어두운 홈 */
@@ -152,8 +137,7 @@ export class Paint {
     return [((this.swatches.indexOf(s) + 0.5) * CELL) / this.w, 1 - (CELL / 2) / this.hgt];
   }
 
-  /** body 차체, glass 비치는 유리와 등 덮개, back 구멍과 유리 너머로 보이는 차체 안쪽 */
-  material(glow: { value: number }): { body: THREE.MeshPhysicalMaterial; glass: THREE.MeshPhysicalMaterial; back: THREE.MeshBasicMaterial } {
+  material(glow: { value: number }): THREE.MeshPhysicalMaterial {
     const tex = (c: CanvasRenderingContext2D): THREE.CanvasTexture => {
       const t = new THREE.CanvasTexture(c.canvas);
       t.anisotropy = 8;
@@ -165,7 +149,7 @@ export class Paint {
     map.colorSpace = THREE.SRGBColorSpace;
     const surf = tex(this.surf);
     const body = reflect(new THREE.MeshPhysicalMaterial({
-      alphaTest: 0.9, map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
+      map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
       roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.03, vertexColors: true,
     }));
     body.onBeforeCompile = (s) => {
@@ -176,13 +160,7 @@ export class Paint {
         .replace('void main() {', `${SURFACE}\nvoid main() {`)
         // color.r 손으로 넣은 그늘, color.g 주변에 가려 하늘빛이 덜 드는 정도 (shade.ts)
         .replace('#include <color_fragment>', 'diffuseColor.rgb *= vColor.r;')
-        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-          float carbon = 1.0 - smoothstep(0.006, 0.02, roughnessFactor);
-          if (carbon > 0.0) {
-            vec2 w = carbonWeave(vAt, vFacing, vViewPosition);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(w.x), carbon);
-            roughnessFactor = mix(roughnessFactor, w.y, carbon);
-          }`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>`)
         .replace('#include <metalnessmap_fragment>', `
           float mg = texture2D(metalnessMap, vMetalnessMapUv).b * 2.0;
           float metalnessFactor = mg < 1.0 ? mg : 0.0;
@@ -202,19 +180,11 @@ export class Paint {
           reflectedLight.indirectSpecular *= mirrorOpen;
           clearcoatSpecularIndirect *= mirrorOpen;`);
     };
-    const glass = reflect(new THREE.MeshPhysicalMaterial({ map, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, depthWrite: false }));
-    glass.onBeforeCompile = (s) => {
-      s.fragmentShader = s.fragmentShader
-        .replace('#include <map_fragment>', '#include <map_fragment>\nif (diffuseColor.a > 0.9 || diffuseColor.a < 0.05) discard;')
-        // 비스듬히 볼수록 하늘이 비쳐 속이 덜 보인다
-        .replace('#include <opaque_fragment>', 'diffuseColor.a = mix(diffuseColor.a, 1.0, pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0));\n#include <opaque_fragment>');
-    };
-    const back = new THREE.MeshBasicMaterial({ map, alphaTest: 0.9, color: '#0b0b0c', side: THREE.BackSide });
-    return { body, glass, back };
+    return body;
   }
 }
 
-const SURFACE = /* glsl */ `
+export const SURFACE = /* glsl */ `
 uniform float glow;
 varying vec3 vAt; varying vec3 vFacing;
 vec3 hash3(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
@@ -261,4 +231,3 @@ export function circle(x: number, y: number, r: number): Path2D {
   p.arc(x, y, r, 0, Math.PI * 2);
   return p;
 }
-export const mirror = (pts: Pt[]): Pt[] => pts.map(([x, y]) => [-x, y]);

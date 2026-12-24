@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './world/fog'; // 재질을 만들기 전에 안개 셰이더를 바꿔 둔다
 import { Car } from './car/car';
+import { CARS, getSpec, modelReady } from './car/models';
 import { CameraRig } from './car/camera';
 import { Input } from './input';
 import { ChunkManager, roadsideSamples, setNightLights } from './world/chunks';
@@ -24,6 +25,7 @@ const scene = new THREE.Scene();
 const sky = new Sky(scene);
 const world = new ChunkManager(scene);
 const landmarks = new Landmarks(scene);
+await modelReady(getSpec(loadCarId()));
 const car = new Car(loadCarId() ?? undefined);
 scene.add(car.object);
 const rig = new CameraRig();
@@ -117,9 +119,13 @@ const garageButton = document.getElementById('garage-button')!;
 const garagePanel = document.getElementById('garage-panel')!;
 const garageName = document.getElementById('garage-name')!;
 const picker = mountCarPicker([document.getElementById('car-picker')!, garagePanel], (spec) => {
-  car.setType(spec);
-  sound.setCar(spec);
   garageName.textContent = spec.name;
+  // 모델 파일을 받는 동안에는 타던 차로 계속 달린다
+  void modelReady(spec).then(() => {
+    if (picker.current() !== spec) return;
+    car.setType(spec);
+    sound.setCar(spec);
+  });
 });
 garageName.textContent = picker.current().name;
 sound.setCar(picker.current());
@@ -265,4 +271,5 @@ void Promise.all([texturesReady, loadRocks()]).then(() => {
   clock.getDelta();
   document.body.classList.add('ready');
   requestAnimationFrame(frame);
+  for (const spec of CARS) void modelReady(spec); // 나머지 차는 달리는 동안 미리 받아 둔다
 });

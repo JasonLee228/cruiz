@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { LIT, type Paint, type Pt, type Swatch, type View } from './paint';
-import type { Row } from './sculpt';
 
 const PI2 = Math.PI / 2;
 const { smoothstep, lerp } = THREE.MathUtils;
@@ -36,9 +35,6 @@ export interface Frame {
   axles: Pt;
   wheelR: number;
 }
-
-/** 점을 직접 놓아 빚은 차체. 지붕까지 한 장으로 이어진다 */
-export interface Carved extends Frame { rows: Row[] }
 
 /** 옆모습과 단면 비율로 만드는 차체. 캐빈은 따로 얹는다 */
 export interface Body extends Frame {
@@ -293,7 +289,7 @@ export class Parts {
   }
 
   /** 격자 곡면에 도장 그림을 입힌다. pick은 면의 방향을 보고 어느 그림을 쓸지(null이면 면을 뺀다) 정한다. */
-  sheet(rows: THREE.Vector3[][], pick: (n: THREE.Vector3, c: THREE.Vector3) => View | Swatch | null, normals?: THREE.Vector3[]): void {
+  sheet(rows: THREE.Vector3[][], pick: (n: THREE.Vector3, c: THREE.Vector3) => View | Swatch | null): void {
     const cols = rows[0].length;
     const g = new THREE.BufferGeometry().setFromPoints(rows.flat());
     const quad: number[] = [];
@@ -302,8 +298,7 @@ export class Parts {
       quad.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
     }
     g.setIndex(quad);
-    if (normals) g.setAttribute('normal', new THREE.Float32BufferAttribute(normals.flatMap((v) => v.toArray()), 3));
-    else g.computeVertexNormals();
+    g.computeVertexNormals();
     const p = g.attributes.position;
     const n = g.attributes.normal;
     const seen = new Map<string, number>();

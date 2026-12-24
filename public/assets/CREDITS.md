@@ -18,6 +18,7 @@
 | plants, plants_n | island_tree_01, jacaranda_tree, tree_small_02, fir_tree_01, fir_sapling_medium, searsia_burchellii, searsia_lucida, wild_rooibos_bush, grass_medium_01 | 3D 모델을 여덟 방향에서 찍어 한 장으로 모음. 들꽃 여덟 칸은 직접 그림 |
 | rocks.bin, rocks, rocks_n | namaqualand_cliff_01, namaqualand_cliff_02, mountainside, namaqualand_boulder_02, namaqualand_boulder_04 | 삼각형을 줄이고 사진을 한 장으로 모음 |
 | water_n | 직접 생성 | 물결 높이를 계산해 만든 법선 |
+| cars/*.car | 직접 제작 | `scripts/cars/`의 코드로 만든 차 모델. 차에 새긴 글자는 [Inter](https://rsms.me/inter/) 글꼴(SIL OFL 1.1)의 윤곽 |
 
 # 엔진 소리 출처
 

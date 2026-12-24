@@ -46,6 +46,8 @@ export interface Body {
   /** 바퀴 위 펜더가 옆·위로 부푸는 정도 (m) */
   flare: number;
   crest?: number;
+  /** 보닛 위로 앞뒤로 달리는 한 쌍의 솟은 줄: 가운데에서 떨어진 거리, 폭, 높이 (m) */
+  bulge?: { x: number; w: number; h: number };
   arch: number;
   axles: Pt;
   wheelR: number;
@@ -125,6 +127,7 @@ export class Shell {
       if (t <= 1) x += (b.flare * k * upper + lip) * (w * 2 / b.width);
       if (b.crest && t > 1) y += b.crest * Math.exp(-(((z - a) / 0.42) ** 2)) * Math.exp(-(((x / (w || 1) - 0.76) / 0.17) ** 2));
     }
+    if (b.bulge && t > 1) y += b.bulge.h * Math.exp(-(((x - b.bulge.x) / b.bulge.w) ** 4)) * smoothstep(z, b.front + 0.02, b.front + 0.5) * (1 - smoothstep(z, b.axles[0] + 0.2, b.axles[0] + 0.75));
     const dz = this.noseLine(y) * smoothstep(z, b.front, b.front + 0.42);
     const nose = this.noseLine(y) - dz;
     const tail = this.tailLine(y) * smoothstep(z, b.rear - 0.42, b.rear);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CarSpec } from './models';
-import { CHROME, GAP, GLASS, Paint, PLASTIC, RUBBER, circle, curve, mirror, shape, type Finish, type Pt } from './paint';
+import { CHROME, GAP, Paint, PLASTIC, RUBBER, circle, curve, mirror, shape, type Finish, type Pt, type View } from './paint';
 import { Parts, Shell, block, rod } from './shell';
 import { buildWheel } from './wheel';
 
@@ -152,16 +152,54 @@ function archTrim(k: Kit, out: Parts, wide: number): void {
 const horizontalBars = (p: Paint, area: Path2D, y0: number, y1: number, step: number, f: Finish, w: number): void =>
   p.clip(area, () => { for (let y = y0; y <= y1; y += step) p.line(curve([[-1, y], [1, y]]), w, f); });
 
+/** 벌집 무늬 그물. s는 육각형 한 변(m), wide는 가로로 늘린 비율 */
+function honeycomb(p: Paint, area: Path2D, [x0, x1]: Pt, [y0, y1]: Pt, s: number, wide = 1): void {
+  p.fill(area, { c: '#060607', r: 0.55, h: 0 });
+  p.clip(area, () => {
+    const dx = s * 1.5 * wide;
+    const dy = s * Math.sqrt(3);
+    for (let i = 0; x0 + i * dx < x1 + dx; i++) for (let y = y0 + (i % 2) * dy * 0.5; y < y1 + dy; y += dy) {
+      const x = x0 + i * dx;
+      const hex = Array.from({ length: 6 }, (_, k): Pt => [x + s * wide * Math.cos((k * Math.PI) / 3), y + s * Math.sin((k * Math.PI) / 3)]);
+      p.line(shape(hex, 0), 0.006, { c: '#232427', r: 0.4, h: 0.7 });
+    }
+  });
+}
+
+/** 앞면에 그린 윤곽을 따라 도장색 테를 세운다. 구멍 둘레가 도드라져 깊이가 생긴다. */
+function rim(k: Kit, out: Parts, pts: Pt[], r: number, kind: 'paint' | 'plastic'): void {
+  const path: THREE.Vector3[] = [];
+  pts.forEach((a, i) => {
+    const b = pts[(i + 1) % pts.length];
+    for (let j = 0; j < 6; j++) path.push(k.hits(V(THREE.MathUtils.lerp(a[0], b[0], j / 6), THREE.MathUtils.lerp(a[1], b[1], j / 6), -5), V(0, 0, 1)).at);
+  });
+  const g = new THREE.CatmullRomCurve3(path, true).getSpacedPoints(64);
+  out.pair(() => rod(g, r * 1.5, r, V(0, 0, -1), 8), kind);
+}
+
+/** 앞유리와 뒷유리 사이의 지붕판 */
+function roofPanel(k: Kit, y0: number, y1: number, u: number, f: Finish): void {
+  const [a, b] = [k.s.sAt(y0, 0), k.s.sAt(y1, 1)];
+  const t = 1 + Math.acos(u ** 1.8) / (Math.PI / 2);
+  const edge = Array.from({ length: 21 }, (_, i): Pt => { const q = k.s.cabinPoint(THREE.MathUtils.lerp(a, b, i / 20), t); return [q.z, q.x]; });
+  k.p.view('top').fill(shape([[edge[0][0], -0.1], ...edge, [edge[20][0], -0.1]], 0.01), f);
+}
+
+/** 지붕 뒤쪽의 상어 지느러미 안테나 */
+function fin(k: Kit, out: Parts, z: number, kind: 'paint' | 'plastic'): void {
+  const y = k.s.roof(z);
+  out.add(rod([V(0, y - 0.005, z - 0.1), V(0, y + 0.02, z - 0.03), V(0, y + 0.045, z + 0.05), V(0, y + 0.005, z + 0.075)], 0.018, 0.022), kind);
+}
+
 /** 하단 어두운 몰딩: 앞·옆·뒤가 같은 높이로 이어진다 */
 function sill(k: Kit, y: number, f: Finish = PLASTIC): void {
   for (const v of ['side', 'front', 'rear'] as const) k.p.view(v).fill(shape([[-3, -1], [3, -1], [3, y], [-3, y]], 0), f);
 }
 /** 옆면 아래로 갈수록 가라앉는 그늘 */
-function shadeSide(k: Kit): void {
+function shadeSide(k: Kit, views: View[] = ['side']): void {
   const { p, s } = k;
-  p.view('side');
   const g = p.gradient([0, s.b.bottom], [0, s.b.bottom + 0.3], [0, 'rgba(0,0,0,0.5)'], [1, 'rgba(0,0,0,0)']);
-  p.shade(shape([[-3, 0], [3, 0], [3, s.b.bottom + 0.3], [-3, s.b.bottom + 0.3]], 0), g);
+  for (const v of views) p.view(v).shade(shape([[-3, 0], [3, 0], [3, s.b.bottom + 0.3], [-3, s.b.bottom + 0.3]], 0), g);
 }
 
 type Style = (k: Kit, out: Parts) => void;
@@ -244,70 +282,92 @@ function gutter(k: Kit, out: Parts, kind: 'chrome' | 'paint' | 'upper', from = 0
   out.pair(() => rod(pts, 0.009, 0.007), kind);
 }
 
+/** 8세대 골프 GTI 오마주: 얇은 눈매를 잇는 빨간 줄, 넓은 벌집 그릴, 두꺼운 뒤 기둥 */
 const hatch: Style = (k, out) => {
   const { p } = k;
-  shadeSide(k);
-  sill(k, 0.27);
+  const RED: Finish = { c: '#d3121a', r: 0.25 };
+  shadeSide(k, ['side', 'front', 'rear']);
+  sill(k, 0.24);
   p.view('side');
-  // 옆면 캐릭터 라인: 위는 밝고 아래는 접힌 그늘
-  p.shade(shape([[-1.6, 0.74], [1.7, 0.8], [1.7, 0.7], [-1.6, 0.66]], 0.01), p.gradient([0, 0.8], [0, 0.66], [0, 'rgba(0,0,0,0.28)'], [1, 'rgba(0,0,0,0)']));
-  p.gap([-0.78, 0.98], [-0.84, 0.6], [-0.8, 0.33], [0.36, 0.33], [0.36, 1.03]);
-  p.gap([0.36, 0.33], [0.84, 0.33], [0.94, 0.52], [1.14, 0.8], [1.16, 1.03]);
-  p.gap([-1.68, 0.86], [-1.62, 0.55], [-1.58, 0.42]);
-  p.gap([1.68, 0.8], [1.64, 0.5]);
-  sideWindows(k, [[[-0.86, -0.98], [0.32, 0.34]], [[0.38, 0.4], [1.2, 1.36]]], 0.03);
-  p.line(circle(1.46, 0.84, 0.075), 0.006, GAP);
+  // 옆면을 가로지르는 접힌 선: 위는 밝고 아래는 그늘
+  p.shade(shape([[-1.6, 0.785], [0, 0.81], [1.75, 0.825], [1.0, 0.72], [-0.9, 0.7]], 0.01), p.gradient([0, 0.83], [0, 0.7], [0, 'rgba(0,0,0,0.3)'], [1, 'rgba(0,0,0,0)']));
+  p.gap([-0.72, 0.97], [-0.8, 0.6], [-0.78, 0.3], [0.25, 0.3], [0.25, 1.01]);
+  p.gap([0.25, 0.3], [0.84, 0.3], [0.94, 0.52], [1.02, 0.78], [1.04, 1.02]);
+  p.gap([-1.76, 0.82], [-1.7, 0.55], [-1.66, 0.44]);
+  p.gap([1.8, 0.8], [1.74, 0.5]);
+  sideWindows(k, [[[-0.76, -0.88], [0.21, 0.23]], [[0.27, 0.29], [0.86, 0.98]], [[0.9, 1.02], [1.04, 1.34]]], 0.03);
+  // 앞 펜더의 빨간 장식
+  p.fill(shape([[-0.98, 0.80], [-0.8, 0.805], [-0.82, 0.785], [-0.98, 0.78]], 0.004), CHROME);
+  p.line(curve([[-0.97, 0.79], [-0.83, 0.794]]), 0.007, RED);
   p.view('top');
-  p.gap([-1.06, 0], [-1.06, 0.64], [-1.5, 0.66], [-1.82, 0.52], [-1.86, 0]);
-  p.shade(shape([[-1.1, 0.4], [-1.8, 0.34], [-1.8, 0.31], [-1.1, 0.36]], 0.004), 'rgba(0,0,0,0.25)');
-  p.fill(shape([[-1.12, -0.1], [-1.12, 0.66], [-0.98, 0.66], [-0.98, -0.1]], 0.01), PLASTIC);
-  endGlass(k, 0, 1.05, 1.4, 0.93, 'top');
-  // 지붕 유리
-  const roof = shape([[-0.02, -0.2], [-0.02, 0.44], [0.62, 0.44], [0.62, -0.2]], 0.05);
-  p.fill(roof, GLASS);
-  endGlass(k, 1, 1.13, 1.32, 0.84, 'rear');
-  // 앞
+  p.gap([-1.0, 0], [-1.0, 0.64], [-1.45, 0.68], [-1.86, 0.58], [-1.98, 0.4], [-2.02, 0]);
+  p.fill(shape([[-1.04, -0.1], [-1.04, 0.64], [-0.92, 0.64], [-0.92, -0.1]], 0.01), PLASTIC);
+  endGlass(k, 0, 1.05, 1.39, 0.93, 'top');
+  endGlass(k, 1, 1.09, 1.29, 0.86, 'rear');
+  // 앞: 전조등 사이를 잇는 가는 그릴과 빨간 줄
   p.view('front');
-  const upper = shape([[-0.42, 0.66], [0.42, 0.66], [0.45, 0.72], [-0.45, 0.72]], 0.02);
-  const lower = shape([[-0.56, 0.3], [0.56, 0.3], [0.48, 0.5], [-0.48, 0.5]], 0.05);
-  for (const [area, a, b] of [[upper, 0.66, 0.72], [lower, 0.3, 0.5]] as const) {
-    p.fill(area, { c: '#08090a', r: 0.5, h: 0.1 });
-    horizontalBars(p, area, a, b, 0.025, { c: '#1c1d20', r: 0.4, h: 0.6 }, 0.009);
-  }
-  p.line(curve([[-0.45, 0.735], [0.45, 0.735]]), 0.012, CHROME);
-  p.fill(circle(0, 0.69, 0.045), CHROME);
-  p.fill(circle(0, 0.69, 0.036), k.body);
-  p.text('C', 0, 0.69, 0.06, CHROME, '700', true);
+  const slot = shape([[-0.5, 0.672], [0.5, 0.672], [0.5, 0.735], [-0.5, 0.735]], 0.012);
+  p.fill(slot, { c: '#08090a', r: 0.4, h: 0.1 });
   for (const f of [1, -1]) {
     const m = (q: Pt[]): Pt[] => (f > 0 ? q : mirror(q));
-    const lamp = shape(m([[0.47, 0.66], [0.86, 0.68], [0.9, 0.79], [0.72, 0.81], [0.49, 0.735]]), 0.02);
-    headlamp(p, lamp, [[0.6 * f, 0.705], [0.72 * f, 0.725]], 0.042, m([[0.49, 0.672], [0.84, 0.693], [0.875, 0.78]]));
-    const fog = shape(m([[0.64, 0.34], [0.82, 0.38], [0.8, 0.5], [0.66, 0.47]]), 0.02);
-    p.fill(fog, { c: '#0b0b0d', r: 0.5, h: 0.1 });
-    p.line(curve(m([[0.68, 0.44], [0.78, 0.46]])), 0.02, DRL);
+    const lamp = shape(m([[0.41, 0.665], [0.6, 0.625], [0.83, 0.655], [0.86, 0.74], [0.66, 0.745], [0.41, 0.735]]), 0.02);
+    headlamp(p, lamp, [[0.6 * f, 0.685], [0.72 * f, 0.697]], 0.032, m([[0.44, 0.672], [0.6, 0.64], [0.8, 0.666], [0.84, 0.73]]));
+    p.line(curve(m([[0.075, 0.686], [0.42, 0.686]])), 0.008, DRL);
+    p.line(curve(m([[0.07, 0.722], [0.42, 0.722], [0.64, 0.732]])), 0.013, RED);
   }
-  plate(k, 'front', 0.565);
+  p.fill(circle(0, 0.7, 0.062), CHROME);
+  p.fill(circle(0, 0.7, 0.053), HOUSING);
+  p.text('C', 0, 0.698, 0.082, CHROME, '700', true);
+  // 범퍼를 가득 채운 벌집 흡입구와 옆을 감싼 검은 테
+  const lower: Pt[] = [[-0.68, 0.265], [0.68, 0.265], [0.77, 0.33], [0.72, 0.455], [0.5, 0.465], [-0.5, 0.465], [-0.72, 0.455], [-0.77, 0.33]];
+  honeycomb(p, shape(lower, 0.03), [-0.8, 0.8], [0.25, 0.47], 0.026, 1.35);
+  for (const f of [1, -1]) {
+    p.line(curve([[0.58 * f, 0.492], [0.765 * f, 0.482], [0.83 * f, 0.34], [0.76 * f, 0.232]]), 0.028, HOUSING);
+    // X자로 놓인 안개등 다섯 개
+    for (const [dx, dy] of [[0, 0], [-0.062, 0.042], [0.062, 0.042], [-0.062, -0.042], [0.062, -0.042]]) {
+      const [x, y] = [(0.61 + dx) * f, 0.36 + dy];
+      p.fill(shape([[x - 0.03, y], [x - 0.015, y + 0.017], [x + 0.015, y + 0.017], [x + 0.03, y], [x + 0.015, y - 0.017], [x - 0.015, y - 0.017]], 0.003), { c: '#d5dce2', r: 0.1, glow: 0.8 });
+    }
+  }
+  plate(k, 'front', 0.5);
   // 뒤
   p.view('rear');
-  p.gap([-0.7, 1.05], [-0.66, 0.88], [-0.52, 0.62], [0.52, 0.62], [0.66, 0.88], [0.7, 1.05]);
-  p.gap([-1, 0.6], [1, 0.6]);
-  p.fill(shape([[-0.62, 0.2], [0.62, 0.2], [0.56, 0.38], [-0.56, 0.38]], 0.03), PLASTIC);
+  p.gap([-0.7, 1.02], [-0.7, 0.72], [-0.64, 0.625], [0.64, 0.625], [0.7, 0.72], [0.7, 1.02]);
+  p.gap([-1, 0.545], [1, 0.545]);
+  p.fill(shape([[-0.84, 0.1], [0.84, 0.1], [0.84, 0.23], [0.74, 0.345], [0.5, 0.345], [0.42, 0.315], [-0.42, 0.315], [-0.5, 0.345], [-0.74, 0.345], [-0.84, 0.23]], 0.03), PLASTIC);
   for (const f of [1, -1]) {
     const m = (q: Pt[]): Pt[] => (f > 0 ? q : mirror(q));
-    tailLamp(p, shape(m([[0.5, 0.79], [0.88, 0.76], [0.9, 0.93], [0.72, 0.96], [0.52, 0.89]]), 0.025), [m([[0.54, 0.875], [0.73, 0.94], [0.86, 0.92], [0.86, 0.79]]), m([[0.56, 0.82], [0.8, 0.8]])]);
-    p.fill(shape(m([[0.6, 0.42], [0.8, 0.44], [0.8, 0.465], [0.6, 0.445]]), 0.008), { c: '#8a0c0a', r: 0.1, glow: 0.05 });
+    const lamp = shape(m([[0.4, 0.925], [0.79, 0.935], [0.83, 0.8], [0.62, 0.8], [0.47, 0.855]]), 0.014);
+    p.line(lamp, 0.012, GAP);
+    p.fill(lamp, { c: '#2a0505', r: 0.06 });
+    p.clip(lamp, () => {
+      for (const q of [[[0.47, 0.9], [0.63, 0.905]], [[0.68, 0.905], [0.775, 0.905], [0.795, 0.83], [0.68, 0.83]], [[0.55, 0.862], [0.63, 0.848]]] as Pt[][]) {
+        p.line(curve(m(q)), 0.036, { c: '#7c0a07', r: 0.06, glow: 0.35 });
+        p.line(curve(m(q)), 0.018, { c: '#ff2a16', r: 0.06, glow: 1 });
+      }
+      p.line(curve(m([[0.655, 0.78], [0.655, 0.95]])), 0.007, GAP);
+    });
+    p.fill(shape(m([[0.47, 0.505], [0.74, 0.515], [0.74, 0.495], [0.47, 0.49]]), 0.006), { c: '#8a0c0a', r: 0.1, glow: 0.05 });
   }
-  p.text('CRUIZ', 0, 0.93, 0.05, CHROME);
-  plate(k, 'rear', 0.78);
+  p.fill(circle(0, 0.86, 0.058), CHROME);
+  p.fill(circle(0, 0.86, 0.049), HOUSING);
+  p.text('C', 0, 0.858, 0.076, CHROME);
+  p.text('CRUIZ', 0, 0.755, 0.045, CHROME);
+  plate(k, 'rear', 0.435);
   // 지붕 끝 스포일러
-  const lip = Array.from({ length: 17 }, (_, i) => { const x = -0.6 + (1.2 * i) / 16; const f = (x / 0.6) ** 2; return V(x, 1.41 - 0.05 * f, 1.6 - 0.07 * f); });
-  out.add(rod(lip, 0.12, 0.018, V(0, 1, 0.12).normalize(), 16, 2.4), 'paint');
-  out.add(block(0.24, 0.012, 0.01, 0.004).translate(0, 1.395, 1.72), 'red');
-  handles(k, out, 0.86, [0.2, 1.02], 'paint');
-  mirrors(k, out, -0.68, 'paint');
+  const lip = Array.from({ length: 17 }, (_, i) => { const x = -0.6 + (1.2 * i) / 16; const f = (x / 0.6) ** 2; return V(x, 1.365 - 0.045 * f, 1.62 - 0.07 * f); });
+  out.add(rod(lip, 0.13, 0.018, V(0, 1, 0.16).normalize(), 16, 2.4), 'paint');
+  out.add(block(0.26, 0.012, 0.01, 0.004).translate(0, 1.335, 1.748), 'red');
+  out.add(rod([V(-0.02, 1.1, 1.905), V(0.12, 1.11, 1.895), V(0.3, 1.115, 1.87)], 0.008, 0.012), 'plastic');
+  // 옆 치마와 앞 아랫입술
+  out.pair(() => rod([V(0.86, 0.2, -0.9), V(0.885, 0.2, -0.1), V(0.865, 0.2, 0.94)], 0.035, 0.022, undefined, 10, 3), 'plastic');
+  const chin = both(outline(k, 0.24, -1, 0.05, 0));
+  out.add(rod(chin.map((v) => V(v.x, 0.2, v.z)), 0.03, 0.014, undefined, 10), 'plastic');
+  handles(k, out, 0.875, [0.12, 0.92], 'paint');
+  mirrors(k, out, -0.6, 'paint');
   wipers(k, out, 1.06, 0.6);
-  for (const x of [0.44, 0.53]) pipe(out, x, 0.235, 1.9, 0.034);
-  out.add(rod([V(0, 1.44, 1.2), V(0, 1.475, 1.3)], 0.022, 0.03), 'paint');
+  for (const x of [-0.617, 0.617]) pipe(out, x, 0.24, 2.07, 0.05);
+  fin(k, out, 1.22, 'paint');
 };
 
 /** 현대식 전조등: 검은 틀 안의 렌즈 알과 주간등 */
@@ -322,68 +382,85 @@ function headlamp(p: Paint, area: Path2D, eyes: Pt[], r: number, drl: Pt[]): voi
     p.line(curve(drl), 0.018, DRL);
   });
 }
-function tailLamp(p: Paint, area: Path2D, bars: Pt[][]): void {
-  p.line(area, 0.012, GAP);
-  p.fill(area, { c: '#3c0504', r: 0.06 });
-  p.clip(area, () => {
-    for (const b of bars) {
-      p.line(curve(b), 0.036, { c: '#7c0a07', r: 0.06, glow: 0.35 });
-      p.line(curve(b), 0.018, { c: '#ff2a16', r: 0.06, glow: 1 });
-    }
-  });
-}
-
 const sports: Style = (k, out) => {
   const { p } = k;
-  shadeSide(k);
-  sill(k, 0.21);
+  const BLACK: Finish = { c: '#0c0d0f', r: 0.22 };
+  shadeSide(k, ['side', 'front', 'rear']);
+  sill(k, 0.2);
   p.view('side');
-  p.gap([-0.52, 0.86], [-0.6, 0.55], [-0.52, 0.29], [0.6, 0.3], [0.72, 0.5], [0.74, 0.9]);
-  // 앞 펜더 통풍구와 뒷바퀴 앞 흡입구
-  p.fill(shape([[-0.92, 0.6], [-0.66, 0.64], [-0.7, 0.55], [-0.86, 0.5]], 0.02), { c: '#060607', r: 0.6, h: 0 });
-  const intake = shape([[0.68, 0.44], [0.92, 0.72], [0.95, 0.6], [0.88, 0.38]], 0.03);
-  p.fill(intake, { c: '#050506', r: 0.6, h: 0 });
-  p.shade(shape([[-0.6, 0.46], [0.66, 0.56], [0.66, 0.36], [-0.6, 0.33]], 0.02), p.gradient([0, 0.56], [0, 0.34], [0, 'rgba(0,0,0,0.34)'], [1, 'rgba(0,0,0,0)']));
-  sideWindows(k, [[[-0.7, -0.75], [0.84, 0.72]], [[0.9, 0.78], [1.5, 1.35]]], 0.028);
+  p.gap([-0.7, 0.98], [-0.74, 0.7], [-0.62, 0.26], [0.42, 0.26], [0.54, 0.5], [0.58, 1.01]);
+  // 앞바퀴 뒤 통풍구
+  const gill: Pt[] = [[-0.9, 0.81], [-0.86, 0.8], [-0.97, 0.645], [-1.075, 0.655], [-1.05, 0.72]];
+  p.fill(shape(gill, 0.012), BLACK);
+  p.line(curve([[-1.03, 0.69], [-0.89, 0.77]]), 0.014, { c: '#050506', r: 0.6, h: 0 });
+  // 문 아래의 깊은 골과 뒷바퀴 위 어깨선
+  p.shade(shape([[-1.1, 0.33], [-0.3, 0.4], [0.86, 0.53], [0.5, 0.34], [-0.4, 0.24]], 0.01), p.gradient([0, 0.52], [0, 0.26], [0, 'rgba(0,0,0,0.32)'], [1, 'rgba(0,0,0,0)']));
+  p.shade(shape([[-0.86, 0.82], [0.8, 0.86], [1.85, 0.88], [0.9, 0.79], [-0.4, 0.77]], 0.01), p.gradient([0, 0.89], [0, 0.77], [0, 'rgba(0,0,0,0.2)'], [1, 'rgba(0,0,0,0)']));
+  sideWindows(k, [[[-0.56, -0.7], [0.5, 0.52]], [[0.555, 0.575], [1.18, 1.42]]], 0.028);
   p.view('top');
-  p.gap([-0.78, 0], [-0.8, 0.55], [-1.0, 0.6], [-1.9, 0.5], [-2.0, 0]);
-  for (const x of [0.3]) p.fill(shape([[-1.42, x - 0.09], [-1.2, x - 0.1], [-1.2, x + 0.1], [-1.42, x + 0.08]], 0.03), { c: '#060607', r: 0.6, h: 0 });
-  p.fill(shape([[-0.86, -0.1], [-0.86, 0.6], [-0.7, 0.6], [-0.7, -0.1]], 0.01), PLASTIC);
-  endGlass(k, 0, 0.93, 1.185, 0.93, 'top');
-  endGlass(k, 1, 0.99, 1.17, 0.82, 'top');
-  // 검은 지붕
+  // 조개껍데기처럼 넓은 보닛
+  p.gap([-0.78, 0], [-0.8, 0.66], [-1.2, 0.74], [-1.9, 0.7], [-2.14, 0.5], [-2.2, 0]);
+  p.gap([1.86, 0], [1.88, 0.6], [2.4, 0.66]);
+  p.fill(shape([[-0.82, -0.1], [-0.82, 0.6], [-0.68, 0.6], [-0.68, -0.1]], 0.01), PLASTIC);
+  roofPanel(k, 1.3, 1.27, 0.9, { c: '#121316', r: 0.24 });
+  endGlass(k, 0, 1.07, 1.335, 0.93, 'top');
+  endGlass(k, 1, 1.08, 1.31, 0.84, 'top');
+  // 앞: 번호판을 물고 바닥까지 내려오는 두 쪽 그릴
   p.view('front');
-  const mouth = shape([[-0.62, 0.24], [0.62, 0.24], [0.5, 0.44], [-0.5, 0.44]], 0.05);
-  p.fill(mouth, { c: '#060607', r: 0.55, h: 0 });
-  horizontalBars(p, mouth, 0.26, 0.44, 0.028, { c: '#17181a', r: 0.4, h: 0.6 }, 0.01);
-  p.text('CRUIZ', 0, 0.535, 0.045, CHROME, '700', true);
+  const lobe: Pt[] = [[0.05, 0.635], [0.27, 0.655], [0.35, 0.61], [0.36, 0.5], [0.3, 0.255], [0.05, 0.245]];
+  const hole: Pt[] = [[0.335, 0.345], [0.64, 0.335], [0.66, 0.29], [0.6, 0.2], [0.32, 0.2]];
   for (const f of [1, -1]) {
     const m = (q: Pt[]): Pt[] => (f > 0 ? q : mirror(q));
-    headlamp(p, shape(m([[0.52, 0.52], [0.92, 0.57], [0.93, 0.67], [0.8, 0.68], [0.54, 0.575]]), 0.014), [[0.66 * f, 0.572], [0.75 * f, 0.592], [0.84 * f, 0.612]], 0.026, m([[0.56, 0.532], [0.9, 0.578], [0.915, 0.66]]));
-    p.fill(shape(m([[0.7, 0.24], [0.92, 0.28], [0.9, 0.46], [0.74, 0.42]]), 0.025), { c: '#060607', r: 0.55, h: 0 });
+    const kidney = shape(m(lobe), 0.05);
+    p.fill(kidney, { c: '#050506', r: 0.6, h: 0 });
+    p.clip(kidney, () => { for (let y = 0.24; y < 0.66; y += 0.05) p.line(curve([[-0.5, y], [0.5, y]]), 0.02, { c: '#1c1e21', r: 0.25, h: 0.9 }); });
+    honeycomb(p, shape(m(hole), 0.02), [-0.7, 0.7], [0.15, 0.36], 0.024);
+    // 꺾인 주간등이 든 얇은 눈
+    headlamp(p, shape(m([[0.44, 0.575], [0.6, 0.545], [0.82, 0.565], [0.87, 0.69], [0.72, 0.69], [0.5, 0.625]]), 0.014), [[0.625 * f, 0.612], [0.775 * f, 0.632]], 0.024,
+      m([[0.555, 0.605], [0.575, 0.57], [0.655, 0.57], [0.69, 0.6]]));
+    p.line(curve(m([[0.71, 0.6], [0.735, 0.575], [0.81, 0.582], [0.835, 0.66]])), 0.016, DRL);
+    p.fill(shape(m([[0.845, 0.44], [0.875, 0.42], [0.87, 0.2], [0.83, 0.19]]), 0.01), { c: '#050506', r: 0.6, h: 0 });
   }
+  p.fill(circle(0, 0.555, 0.012), PLASTIC);
+  plate(k, 'front', 0.42, 0.5, 0.11);
+  rim(k, out, lobe, 0.013, 'paint');
+  // 번호판은 가운데 기둥 앞에 떠 있으므로 판을 따로 세우고 같은 그림을 입힌다
+  const pz = k.hits(V(0, 0.42, -5), V(0, 0, 1)).at.z - 0.03;
+  out.add(block(0.52, 0.13, 0.02, 0.006).translate(0, 0.42, pz + 0.012), 'plastic');
+  out.sheet([-0.26, 0.26].map((x) => [0.355, 0.485].map((y) => V(x, y, pz))), () => 'front');
+  // 뒤
   p.view('rear');
-  p.gap([-0.78, 0.86], [-0.74, 0.66], [0.74, 0.66], [0.78, 0.86]);
-  const bar = shape([[-0.9, 0.7], [0.9, 0.7], [0.92, 0.775], [-0.92, 0.775]], 0.03);
-  p.line(bar, 0.012, GAP);
-  p.fill(bar, { c: '#170303', r: 0.06 });
-  p.line(curve([[-0.89, 0.72], [-0.89, 0.755], [0.89, 0.755], [0.89, 0.72]]), 0.016, { c: '#ff2413', r: 0.06, glow: 1 });
-  for (const f of [1, -1]) for (let i = 0; i < 5; i++) p.line(curve([[(0.58 + i * 0.065) * f, 0.715], [(0.61 + i * 0.065) * f, 0.74]]), 0.013, { c: '#e01c10', r: 0.06, glow: 0.6 });
-  p.text('C R U I Z', 0, 0.62, 0.05, CHROME);
-  p.fill(shape([[-0.86, 0.1], [0.86, 0.1], [0.72, 0.36], [-0.72, 0.36]], 0.03), { c: '#0c0c0d', r: 0.5, h: 0.2 });
-  for (const f of [1, -1]) p.fill(shape([[0.8 * f, 0.38], [0.92 * f, 0.4], [0.92 * f, 0.56], [0.86 * f, 0.56]], 0.02), { c: '#060607', r: 0.6, h: 0 });
-  plate(k, 'rear', 0.49);
-  // 디퓨저 날개, 네 개의 머플러, 앞 스플리터, 뒤 스포일러
-  for (const x of [-0.36, -0.18, 0, 0.18, 0.36]) out.add(block(0.012, 0.12, 0.24, 0.005).translate(x, 0.215, 2.02), 'plastic');
-  for (const x of [0.54, 0.65]) for (const f of [1, -1]) pipe(out, x * f, 0.27, 2.17, 0.046);
-  const split = both(outline(k, 0.22, -1, 0.1, 0.0));
-  out.add(rod(split.map((v) => V(v.x, 0.175, v.z)), 0.06, 0.01, undefined, 10), 'plastic');
-  const wing = Array.from({ length: 17 }, (_, i) => { const x = -0.78 + (1.56 * i) / 16; return V(x, 0.885 - 0.03 * (x / 0.78) ** 4, 2.1 - 0.07 * (x / 0.78) ** 2); });
-  out.add(rod(wing, 0.07, 0.014, V(0, 1, 0.35).normalize(), 12), 'plastic');
-  out.pair(() => rod([V(0.955, 0.2, -0.95), V(0.965, 0.2, 0.0), V(0.96, 0.2, 0.9)], 0.045, 0.02, undefined, 10, 3), 'plastic');
-  handles(k, out, 0.74, [0.6], 'plastic');
-  mirrors(k, out, -0.42, 'plastic', 0.92);
-  wipers(k, out, 0.95, 0.58);
+  p.gap([-0.69, 1.0], [-0.67, 0.78], [-0.56, 0.62], [-0.44, 0.585], [0.44, 0.585], [0.56, 0.62], [0.67, 0.78], [0.69, 1.0]);
+  p.fill(shape([[-0.7, 0.1], [0.7, 0.1], [0.69, 0.32], [0.62, 0.385], [-0.62, 0.385], [-0.69, 0.32]], 0.02), BLACK);
+  for (const f of [1, -1]) {
+    const m = (q: Pt[]): Pt[] => (f > 0 ? q : mirror(q));
+    p.fill(shape(m([[0.66, 0.12], [0.98, 0.12], [0.98, 0.285], [0.66, 0.25]]), 0.01), BLACK);
+    // 안쪽으로 길게 뻗는 ㄴ자 후미등
+    const lamp = shape(m([[0.37, 0.825], [0.62, 0.875], [0.86, 0.905], [0.88, 0.8], [0.84, 0.75], [0.62, 0.765], [0.5, 0.79]]), 0.014);
+    p.line(lamp, 0.012, GAP);
+    p.fill(lamp, { c: '#1c0a0b', r: 0.06 });
+    p.clip(lamp, () => {
+      const el: Pt[] = [[0.42, 0.814], [0.62, 0.795], [0.7, 0.778], [0.825, 0.782], [0.85, 0.88]];
+      p.line(curve(m(el)), 0.05, { c: '#6e0907', r: 0.06, glow: 0.35 });
+      p.line(curve(m(el.slice(1))), 0.024, { c: '#ff2413', r: 0.06, glow: 1 });
+      p.line(curve(m(el.slice(0, 2))), 0.012, { c: '#ff2413', r: 0.06, glow: 1 });
+    });
+    p.fill(shape(m([[0.835, 0.3], [0.855, 0.3], [0.86, 0.54], [0.845, 0.52]]), 0.004), { c: '#5e0a09', r: 0.1, glow: 0.05 });
+  }
+  p.text('CRUIZ', 0, 0.875, 0.05, BLACK);
+  plate(k, 'rear', 0.735, 0.5, 0.11);
+  // 디퓨저 날개, 굵은 머플러 네 개, 앞 스플리터, 트렁크 끝 스포일러
+  for (const x of [0.2, 0.575]) out.pair(() => block(0.014, 0.17, 0.22, 0.005).translate(x, 0.27, 2.26), 'plastic');
+  for (const x of [0.33, 0.45]) for (const f of [1, -1]) pipe(out, x * f, 0.235, 2.3, 0.052);
+  const split = both(outline(k, 0.22, -1, 0.1, 0));
+  out.add(rod(split.map((v) => V(v.x, 0.175, v.z)), 0.055, 0.01, undefined, 10), 'plastic');
+  const wing = Array.from({ length: 17 }, (_, i) => { const x = -0.72 + (1.44 * i) / 16; return V(x, 1.044 - 0.03 * (x / 0.72) ** 4, 2.28 - 0.08 * (x / 0.72) ** 2); });
+  out.add(rod(wing, 0.06, 0.012, V(0, 1, 0.35).normalize(), 12), 'plastic');
+  out.pair(() => rod([V(0.9, 0.18, -1.12), V(0.94, 0.18, -0.2), V(0.92, 0.18, 0.9)], 0.05, 0.02, undefined, 10, 3), 'plastic');
+  handles(k, out, 0.855, [0.38], 'paint');
+  mirrors(k, out, -0.5, 'plastic', 1);
+  wipers(k, out, 1.09, 0.58);
+  fin(k, out, 0.95, 'plastic');
 };
 
 const suv: Style = (k, out) => {
@@ -584,7 +661,7 @@ export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior 
   };
   const kit: Kit = { p, s, spec, body: paint, hits };
   STYLES[spec.id](kit, parts);
-  const lampY = { classic: 0.68, hatch: 0.72, sports: 0.6, suv: 0.95, van: 0.74 }[spec.id];
+  const lampY = { classic: 0.68, hatch: 0.72, sports: 0.64, suv: 0.95, van: 0.74 }[spec.id];
   probe.geometry.dispose();
 
   const wheel = new Parts(p);

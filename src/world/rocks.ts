@@ -19,7 +19,7 @@ export const CLIFF_SIZE = {
   cliffRound: { width: 8.2, front: 0.8 },
 } as const;
 
-interface Rock { position: Float32Array; normal: Int8Array; uv: Uint16Array; levels: Uint16Array[] }
+interface Rock { position: Float32Array; normal: Int8Array; open: Uint8Array; uv: Uint16Array; levels: Uint16Array[] }
 const rocks = new Map<RockKind, Rock>();
 
 const SHADE = 200;
@@ -28,6 +28,12 @@ export const rockMaterial = new THREE.MeshLambertMaterial({
   color: new THREE.Color().setScalar(255 / SHADE), // 정점 색은 1을 넘지 못하므로 줄여 담고 여기서 되돌린다
   shadowSide: THREE.DoubleSide,
 });
+// 정점 색의 알파는 틈과 구석에 하늘빛이 덜 드는 정도 (scripts/scenery/rocks.py)
+rockMaterial.onBeforeCompile = (s) => {
+  s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', `
+    reflectedLight.indirectDiffuse *= mix(0.3, 1.0, vColor.a);
+    reflectedLight.directDiffuse *= mix(0.75, 1.0, vColor.a);`);
+};
 
 /** 성긴 모양 두 단계가 원래 면에서 벗어나도 되는 거리 (m). 쓰는 거리에서는 반 화소 남짓이다. */
 const ERRORS = [0.04, 0.1];
@@ -39,6 +45,7 @@ export async function loadRocks(): Promise<void> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
     const pad = (n: number) => Math.ceil(n / 4) * 4;
+    let ao = buf.byteLength - Object.values(LAYOUT).reduce((sum, m) => sum + m.v, 0); // 그늘은 파일 끝에 바위 순서대로 있다
     for (const [kind, m] of Object.entries(LAYOUT) as [RockKind, (typeof LAYOUT)[RockKind]][]) {
       let o: number = m.o;
       const p = new Uint16Array(buf, o, m.v * 3); o += pad(m.v * 6);
@@ -49,9 +56,11 @@ export async function loadRocks(): Promise<void> {
       rocks.set(kind, {
         position,
         normal: n,
+        open: new Uint8Array(buf, ao, m.v),
         uv: t,
         levels: [index, ...ERRORS.map((e) => Uint16Array.from(MeshoptSimplifier.simplify(Uint32Array.from(index), position, 3, 0, e, ['ErrorAbsolute'])[0]))],
       });
+      ao += m.v;
     }
   } catch (err) {
     console.warn('바위 모델을 불러오지 못해 바위 없이 달립니다', err);
@@ -97,7 +106,7 @@ export function* buildRocks(items: RockItem[]): Generator<void, THREE.Mesh | nul
       normal[o4 + 1] = r.normal[q + 1];
       normal[o4 + 2] = -s * nx + c * nz;
       color[o4] = color[o4 + 1] = color[o4 + 2] = shade;
-      color[o4 + 3] = 255;
+      color[o4 + 3] = r.open[i];
     }
     uv.set(r.uv, vo * 2);
     r.levels.forEach((src, l) => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { light } from './light';
+import { SHADE_GLSL, shadeMap } from './shade';
 import { textures } from './textures';
 
 /** 도로 위 가로등 빛 웅덩이. 좌표는 (도로 중심에서 옆으로, 청크 안에서 앞으로) */
@@ -25,7 +26,7 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
     Object.assign(s.uniforms, {
       grassMap: { value: textures.grass }, mossMap: { value: textures.moss }, gravelMap: { value: textures.gravel },
       sandMap: { value: textures.sand }, rockMap: { value: textures.rock },
-      grassN: { value: textures.grassNormal }, rockN: { value: textures.rockNormal }, nightAmount: light.night,
+      grassN: { value: textures.grassNormal }, rockN: { value: textures.rockNormal }, nightAmount: light.night, shadeMap,
     });
     s.vertexShader = `attribute vec4 splat; ${options.lamps ? 'attribute vec2 road; varying vec2 vRoad;' : ''} varying vec4 vSplat; varying vec3 vWp; varying vec3 vWn;\n${
       s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -34,7 +35,7 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
       uniform sampler2D grassMap, mossMap, gravelMap, sandMap, rockMap, grassN, rockN; uniform float nightAmount;
       // 화소 하나가 덮는 폭 (m, log2). 비스듬히 볼 때 너무 흐려지지 않게 긴 쪽을 조금 줄여 잡는다
       float groundLod(vec2 dx, vec2 dy){ float a = dot(dx, dx), b = dot(dy, dy); return 0.5 * log2(max(max(min(a, b), max(a, b) * 0.4), 1e-9)); }
-      ${options.lamps ? LAMP_GLSL : ''}\n${s.fragmentShader
+      ${options.lamps ? LAMP_GLSL + SHADE_GLSL : ''}\n${s.fragmentShader
       .replace('#include <map_fragment>', `
         vec3 wn = normalize(vWn);
         vec3 an = abs(wn);
@@ -74,7 +75,12 @@ export function groundMaterial(options: { lamps?: boolean; fog?: number } = {}):
         }
         normal = normalize((viewMatrix * vec4(wn + bump, 0.0)).xyz);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        ${options.lamps ? 'totalEmissiveRadiance += diffuseColor.rgb * lampPool(vRoad, nightAmount);' : ''}`)}`;
+        ${options.lamps ? 'totalEmissiveRadiance += diffuseColor.rgb * lampPool(vRoad, nightAmount);' : ''}`)
+      // 나무 밑: 하늘빛이 덜 들고, 그림자 지도가 닿지 않는 먼 곳에서는 햇빛도 가린다
+      .replace('#include <aomap_fragment>', options.lamps ? `
+        float open = openSky(vRoad);
+        reflectedLight.indirectDiffuse *= open;
+        reflectedLight.directDiffuse *= mix(1.0, open, smoothstep(30.0, 60.0, vViewPosition.z));` : '')}`;
   };
   m.customProgramCacheKey = () => `ground${options.lamps ? 1 : 0}${options.fog ?? 1}`;
   return m;

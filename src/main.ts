@@ -230,7 +230,7 @@ function frame(): void {
   syncTheme();
   car.setNight(sky.night);
   rig.update(dt, car, elapsed);
-  sound.update(car.speed, car.gearbox.rpm, car.gearbox.load, sky.night);
+  sound.update(car.speed, car.gearbox, sky.night);
 
   setText(hudSpeed, Math.round(car.speed * 3.6).toString());
   setText(hudGear, String(car.gearbox.gear));

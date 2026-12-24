@@ -1,29 +1,45 @@
 import type { CarId } from './models';
 
-// 자동 변속기: 속도와 가속 정도로 기어와 엔진 회전수를 정한다. 엔진 소리(audio.ts)가 이 회전수를 따라간다.
+// 구동계: 페달 → 엔진 힘 → 기어 → 바퀴 힘에서 공기저항·구름저항·경사·엔진브레이크·브레이크를 빼 가속도를 구한다.
+// 회전수는 바퀴 속도와 기어비에서 나오고, 엔진 소리(audio.ts)가 그 회전수를 따라간다.
 
 interface Drivetrain {
   idle: number;
   redline: number;
-  /** 단마다 엔진이 한계 회전수에 닿는 속도(m/s) */
+  /** 단마다 엔진이 한계 회전수에 닿는 속도(m/s). 기어비와 같은 뜻이다. */
   tops: number[];
-  /** 1단에서 낼 수 있는 가속도(m/s²). 단이 올라갈수록 줄어든다. */
+  /** 1단에서 엔진 힘이 가장 셀 때의 가속도(m/s²). 윗단의 힘은 기어비만큼 줄어든다. */
   accel: number;
+  /** 타이어가 버티는 가속도(m/s²). 낮은 단의 힘은 여기까지만 길에 전해진다. */
+  grip: number;
   /** 변속에 걸리는 시간(s) */
   shift: number;
+  /** 최고 속도(m/s). 공기저항은 윗단의 힘으로 이 속도를 조금 넘길 수 있는 만큼으로 정한다. */
+  max: number;
 }
 
 export const DRIVETRAINS: Record<CarId, Drivetrain> = {
   // 회전수 범위는 녹음에 담긴 범위에 맞춘다. 녹음을 크게 늘이거나 줄여 재생하면 전자음처럼 들린다.
-  classic: { idle: 1500, redline: 4000, tops: [13, 21, 30, 42], accel: 5.5, shift: 0.5 },
-  hatch: { idle: 800, redline: 6600, tops: [11, 18, 26, 34, 43, 52], accel: 6.5, shift: 0.32 },
-  sports: { idle: 700, redline: 3800, tops: [19, 29, 42, 56, 70], accel: 9.5, shift: 0.35 },
-  suv: { idle: 650, redline: 3200, tops: [10, 17, 25, 33, 42], accel: 5.5, shift: 0.45 },
-  van: { idle: 1350, redline: 3900, tops: [11, 18, 27, 37], accel: 4.5, shift: 0.55 },
+  classic: { idle: 1500, redline: 3600, tops: [13, 21, 30, 42], accel: 11, grip: 5.5, shift: 0.5, max: 37 },
+  hatch: { idle: 800, redline: 6600, tops: [11, 18, 26, 34, 43, 52], accel: 14, grip: 6, shift: 0.35, max: 40 },
+  sports: { idle: 700, redline: 3500, tops: [19, 29, 42, 56, 70], accel: 16, grip: 8.5, shift: 0.35, max: 50 },
+  suv: { idle: 650, redline: 3200, tops: [10, 17, 25, 33, 42], accel: 12, grip: 5.5, shift: 0.5, max: 33 },
+  van: { idle: 1350, redline: 3900, tops: [11, 18, 27, 37], accel: 10, grip: 4.8, shift: 0.55, max: 29 },
 };
 
-const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+const GRAVITY = 9.8;
+/** 구름저항 (m/s²) */
+const ROLLING = 0.15;
+/** 브레이크를 끝까지 밟았을 때의 감속도 (m/s²) */
+const BRAKES = 7.5;
+/** 크루즈로 속도를 줄일 때의 감속도 한계 (m/s²) */
+const GENTLE = 4;
+
+const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
+const smooth = (t: number): number => t * t * (3 - 2 * t);
+/** v를 to 쪽으로 옮기되 up(오를 때)·down(내릴 때)보다 많이 움직이지 않는다. */
+const slew = (v: number, to: number, up: number, down: number): number => v + clamp(to - v, -down, up);
 
 /** 엔진 토크 곡선(최대 1): 저회전에서 약하고, 중고회전에서 가장 세고, 한계 근처에서 떨어진다. x는 한계 대비 회전수 */
 const torque = (x: number): number => Math.max(0.5, 1 - 1.4 * (Math.min(x, 1) - 0.65) ** 2);
@@ -31,15 +47,23 @@ const torque = (x: number): number => Math.max(0.5, 1 - 1.4 * (Math.min(x, 1) - 
 export class Gearbox {
   /** 지금 단 (1부터) */
   gear = 1;
-  /** 엔진 회전수. 클러치가 붙어 있으면 바퀴 속도와 기어비로 정해진다. */
+  /** 엔진 회전수 */
   rpm = 0;
-  /** 엔진이 힘을 쓰는 정도 0..1. 변속하는 동안에는 가속 페달을 뗀 것처럼 준다. */
-  load = 0;
+  /** 변속이 끝나면 닿을 회전수. 변속 중이 아니면 rpm과 같다. 소리가 넘어갈 곳을 미리 고를 때 쓴다. */
+  settled = 0;
+  /** 가속 페달 깊이 0..1 */
+  throttle = 0;
+  /** 브레이크 깊이 0..1 */
+  brake = 0;
   private d = DRIVETRAINS.classic;
-  /** 변속 판단에 쓰는 가속 페달 깊이 0..1. 밟으면 바로, 떼면 천천히 따라간다. */
+  /** 공기저항 계수: 감속도 = drag × 속도² */
+  private drag = 0;
+  /** 변속 판단에 쓰는 페달 깊이. 밟으면 바로, 떼면 천천히 따라간다. */
   private pedal = 0;
-  /** 남은 변속 시간, 지난 변속 뒤 흐른 시간, 브레이크를 뗀 뒤 흐른 시간 (s) */
-  private shifting = 0;
+  /** 변속 진행도 0..1 (1이면 끝남), 이전 단의 한계 속도 */
+  private shifting = 1;
+  private from = 1;
+  /** 지난 변속 뒤 흐른 시간, 감속을 멈춘 뒤 흐른 시간 (s) */
   private since = 9;
   private coasting = 9;
   /** 마지막 변속 방향: 1 올림, -1 내림, 0 아직 없음 */
@@ -47,20 +71,17 @@ export class Gearbox {
 
   /** 차가 바뀌면 지금 속도로 편하게 달리는 단에서 시작한다. */
   setCar(id: CarId, speed: number): void {
-    this.d = DRIVETRAINS[id];
+    const d = (this.d = DRIVETRAINS[id]);
+    const top = d.tops.length;
+    const pull = this.full(top, (d.max / d.tops[top - 1]) * d.redline);
+    this.drag = (pull - ROLLING) / (d.max * 1.12) ** 2;
     this.gear = 1;
     this.pedal = 0.3;
-    while (this.gear < this.d.tops.length && this.rpmAt(speed, this.gear) > this.upLine()) this.gear++;
-    this.shifting = 0;
+    while (this.gear < top && this.rpmAt(speed, this.gear) > this.upLine()) this.gear++;
+    this.shifting = 1;
     this.since = this.coasting = 9;
     this.dir = 0;
-    this.rpm = Math.max(this.d.idle, this.rpmAt(speed, this.gear));
-  }
-
-  /** 지금 단과 회전수에서 낼 수 있는 가속도. 올리는 동안에는 힘이 끊긴다. */
-  get maxAccel(): number {
-    if (this.shifting > 0 && this.dir > 0) return 0;
-    return this.d.accel * (this.d.tops[0] / this.d.tops[this.gear - 1]) ** 0.7 * torque(this.rpm / this.d.redline);
+    this.rpm = this.settled = this.engineRpm(speed);
   }
 
   /** 한계 대비 회전수 0..1 */
@@ -73,8 +94,35 @@ export class Gearbox {
     return this.since < 0.8 ? this.dir : 0;
   }
 
+  /** 엔진이 바퀴로 보내는 힘의 비율 0..1. 올리는 동안 조금 줄지만 끊기지는 않는다. */
+  get load(): number {
+    return this.throttle * this.engaged;
+  }
+
+  /** 변속 중 전달되는 힘. 올릴 때는 변속기가 충격을 줄이려고 엔진 힘을 잠깐 덜어 낸다. */
+  private get engaged(): number {
+    return 1 - (this.dir > 0 ? 0.45 : 0.25) * Math.sin(Math.PI * this.shifting);
+  }
+
   private rpmAt(speed: number, gear: number): number {
     return (speed / this.d.tops[gear - 1]) * this.d.redline;
+  }
+
+  /** 이 단과 회전수에서 페달을 끝까지 밟았을 때의 가속도 (m/s²) */
+  private full(gear: number, rpm: number): number {
+    return Math.min(this.d.grip, this.d.accel * (this.d.tops[0] / this.d.tops[gear - 1]) * torque(rpm / this.d.redline));
+  }
+
+  /** 지금 기어비(변속 중에는 두 단 사이)와 토크 컨버터로 정해지는 회전수 */
+  private engineRpm(speed: number, top = this.ratio): number {
+    const { idle, redline } = this.d;
+    // 컨버터: 느릴 때는 엔진이 바퀴보다 먼저 돌고, 바퀴가 따라잡으면 하나로 붙는다
+    const stall = idle + Math.max(0, redline * 0.36 - idle) * this.throttle;
+    return Math.min(redline, (stall ** 6 + ((speed / top) * redline) ** 6) ** (1 / 6));
+  }
+
+  private get ratio(): number {
+    return mix(this.from, this.d.tops[this.gear - 1], smooth(this.shifting));
   }
 
   /** 이 회전수를 넘으면 올린다. 살살 밟으면 일찍, 깊게 밟으면 한계 가까이까지 끌고 간다. */
@@ -84,30 +132,42 @@ export class Gearbox {
 
   /** 이 회전수 아래로 떨어지면 내린다. 올린 직후의 회전수보다 늘 낮아서 오르락내리락하지 않는다. */
   private downLine(): number {
-    return this.d.redline * mix(0.2, 0.48, this.pedal ** 1.5);
+    return this.d.redline * mix(0.2, 0.46, this.pedal ** 1.5);
   }
 
-  /** wanted: 운전자가 바라는 가속도(m/s², 음수면 감속), slope: 오르막이면 양수 */
-  update(dt: number, speed: number, wanted: number, slope: number): void {
-    const { idle, redline, tops, shift, accel } = this.d;
-    const cruise = clamp01(0.22 + 0.25 * (speed / tops[tops.length - 1]) + slope * 2);
-    const demand = wanted > 0 ? Math.max(cruise, clamp01(wanted / (accel * 0.45))) : clamp01(cruise + wanted * 0.3);
-    this.pedal += (demand - this.pedal) * (1 - Math.exp(-(demand > this.pedal ? 8 : 1.5) * dt));
-    const braking = wanted < -1.5;
-    this.coasting = wanted < -0.5 ? 0 : this.coasting + dt;
+  /**
+   * 한 프레임을 달리고 새 속도를 돌려준다.
+   * key: 1 가속 페달, -1 브레이크, 0 크루즈(target 속도 유지). slope: 오르막이면 양수.
+   */
+  drive(dt: number, speed: number, key: number, target: number, slope: number): number {
+    const resist = ROLLING * Math.min(1, speed) + this.drag * speed * speed + GRAVITY * slope;
+    const pull = this.full(this.gear, this.rpm);
+    // 페달을 뗀 엔진은 회전수가 높고 단이 낮을수록 세게 붙잡는다
+    const hold = 0.11 * this.d.accel * (this.d.tops[0] / this.d.tops[this.gear - 1]) * (0.3 + this.rev) * Math.min(1, speed / 3);
+
+    // 운전자: 크루즈는 원하는 가속도를 내는 데 필요한 만큼만 밟고, 모자라는 감속만 브레이크로 채운다
+    const wanted = key > 0 ? (target - speed) * 4 : Math.max((target - speed) * 0.9, -GENTLE);
+    let gas = 0;
+    let stop = 0;
+    if (key < 0) stop = 1;
+    else {
+      gas = clamp((wanted + resist + hold) / (pull + hold), 0, 1);
+      if (gas === 0) stop = clamp(-(wanted + resist + hold) / BRAKES, 0, 1);
+    }
+    this.throttle = slew(this.throttle, gas, 4 * dt, 5 * dt);
+    this.brake = slew(this.brake, stop, 4 * dt, 8 * dt);
+
+    this.pedal += (this.throttle - this.pedal) * (1 - Math.exp(-(this.throttle > this.pedal ? 10 : 1.5) * dt));
+    this.coasting = wanted < -0.5 || key < 0 ? 0 : this.coasting + dt;
     this.since += dt;
+    if (this.shifting < 1) this.shifting = Math.min(1, this.shifting + dt / this.d.shift);
+    else this.decide(speed, this.brake > 0.1);
 
-    if (this.shifting > 0) this.shifting = Math.max(0, this.shifting - dt);
-    else this.decide(speed, braking);
-
-    // 정지에서 출발할 때는 클러치가 미끄러지며 회전수가 먼저 오른다
-    const slip = this.gear === 1 ? idle + (redline * 0.35 - idle) * (demand - Math.min(cruise, demand)) : idle;
-    // 내릴 때는 회전수를 살짝 넘겨 '부웅' 하고 바퀴 속도에 맞춘다
-    const blip = this.shifting > 0 && this.dir < 0 ? 1.08 : 1;
-    const target = Math.min(redline, Math.max(slip, this.rpmAt(speed, this.gear) * blip));
-    this.rpm += (target - this.rpm) * (1 - Math.exp(-(this.shifting > 0 ? 4 / shift : 14) * dt));
-    const load = this.shifting > 0 ? (this.dir > 0 ? 0 : 0.9) : demand;
-    this.load += (load - this.load) * (1 - Math.exp(-18 * dt));
+    const engine = (this.throttle * (pull + hold) - hold) * this.engaged;
+    const next = speed + (engine - resist - this.brake * BRAKES) * dt;
+    this.rpm = this.engineRpm(speed);
+    this.settled = this.engineRpm(speed, this.d.tops[this.gear - 1]);
+    return next < 0.05 && target < 0.05 ? 0 : Math.max(0, next);
   }
 
   /** 회전수를 보고 단을 올릴지 내릴지 정한다. */
@@ -115,7 +175,7 @@ export class Gearbox {
     const { redline, tops } = this.d;
     const now = this.rpmAt(speed, this.gear);
     // 방향을 뒤집는 변속은 더 기다린다. 한계 회전수를 넘기 직전이면 바로 올린다.
-    const ready = (dir: number): boolean => this.since > (this.dir === -dir ? 1.5 : 0.45);
+    const ready = (dir: number): boolean => this.since > (this.dir === -dir ? 1.8 : 0.7);
     if (this.gear < tops.length && (now > redline * 0.97 || (now > this.upLine() && ready(1) && this.coasting > 1.2))) {
       this.change(1);
     } else if (this.gear > 1) {
@@ -123,15 +183,16 @@ export class Gearbox {
       // 브레이크를 밟으면 엔진 브레이크가 걸리도록 회전수를 살려 가며 한 단씩 내린다
       const line = braking ? Math.max(this.downLine(), redline * 0.42) : this.downLine();
       // 깊게 밟았는데 아랫단에서 힘이 더 나면 내린다 (킥다운)
-      const kickdown = this.pedal > 0.8 && lower < redline * 0.8;
+      const kickdown = this.pedal > 0.8 && lower < redline * 0.66;
       if ((now < line || kickdown) && lower < redline * 0.85 && ready(-1)) this.change(-1);
     }
   }
 
   private change(dir: 1 | -1): void {
+    this.from = this.d.tops[this.gear - 1];
     this.gear += dir;
     this.dir = dir;
-    this.shifting = this.d.shift;
+    this.shifting = 0;
     this.since = 0;
   }
 }

@@ -130,7 +130,7 @@ function gaugeTexture(retro: boolean, maxKmh: number): THREE.CanvasTexture {
     x.beginPath(); x.moveTo(cx - Math.cos(a) * r * 0.14, cy - Math.sin(a) * r * 0.14); x.lineTo(cx + Math.cos(a) * r * 0.8, cy + Math.sin(a) * r * 0.8); x.stroke();
     x.fillStyle = '#1b1d20'; x.beginPath(); x.arc(cx, cy, r * 0.12, 0, 7); x.fill();
   };
-  gauge(140, 192, 122, maxKmh, maxKmh > 180 ? 40 : 20, 'km/h', 80, 999);
+  gauge(140, 192, 122, maxKmh, maxKmh > 300 ? 50 : maxKmh > 180 ? 40 : 20, 'km/h', 80, 999);
   gauge(372, 192, 122, 8, 1, 'x1000 rpm', 2.2, 6.5);
   // 가운데 화면: 길 안내 지도
   const [sx, sw, sh] = [512, 512, 384];

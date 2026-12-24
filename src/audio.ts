@@ -5,26 +5,25 @@ import type { CarId, CarSpec } from './car/models';
 import { DRIVETRAINS } from './car/gearbox';
 import engineCycles from './engineCycles.json';
 import tapeUrl from './engineTape.js?url&no-inline';
-import workletUrl from './engineWorklet.js?url&no-inline';
 
 const KEY = 'cruiz.sound';
 
 /**
- * 엔진음은 CC0 실제 녹음을 사이클 단위로 이어 재생한다 (engineWorklet.js, 출처는 public/assets/CREDITS.md).
+ * 엔진음은 CC0 실제 녹음을 길게 그대로 재생한다 (engineTape.js, 출처는 public/assets/CREDITS.md).
  * 녹음 구간마다 [녹음 번호, 첫 사이클의 시각(s), 이후 사이클의 길이(0.01ms) ...]. scripts/engine-cycles.py가 만든다.
  */
 const CYCLES = engineCycles as Record<CarId, number[][]>;
 
 /**
  * 차종별 음량, 그리고 가속 페달을 뗐을 때와 끝까지 밟았을 때의 밝기(저역 통과 Hz).
- * natural: 밟을 때와 뗄 때의 소리가 다 있는 긴 녹음. 울림을 더하지 않고 녹음을 길게 그대로 재생한다 (engineTape.js).
+ * mono: 녹음이 모노라 머릿속에서 들리지 않도록 야외 울림을 옅게 더한다. 스테레오 녹음에는 이미 공간감이 있다.
  */
-const TONE: Record<CarId, { gain: number; closed: number; open: number; natural?: boolean }> = {
-  classic: { gain: 0.8, closed: 2200, open: 9000 },
-  hatch: { gain: 0.75, closed: 2600, open: 15000 },
-  sports: { gain: 1.15, closed: 14000, open: 18000, natural: true },
-  suv: { gain: 0.85, closed: 1800, open: 10000 },
-  van: { gain: 0.75, closed: 2000, open: 9000 },
+const TONE: Record<CarId, { gain: number; closed: number; open: number; mono?: boolean }> = {
+  classic: { gain: 0.8, closed: 9000, open: 14000, mono: true },
+  hatch: { gain: 0.9, closed: 9000, open: 16000, mono: true },
+  sports: { gain: 1.15, closed: 14000, open: 18000 },
+  suv: { gain: 1.4, closed: 9000, open: 14000 },
+  van: { gain: 0.75, closed: 6000, open: 10000, mono: true },
 };
 
 /** 재생 중인 엔진 하나 */
@@ -32,7 +31,7 @@ interface Engine {
   id: CarId;
   node: AudioWorkletNode;
   rpm: AudioParam;
-  load?: AudioParam;
+  load: AudioParam;
   filter: BiquadFilterNode;
   out: GainNode;
 }
@@ -81,7 +80,7 @@ export class Sound {
   private engine: Engine | null = null;
   private engineBus!: GainNode;
   private echoBus!: GainNode;
-  private worklet: Promise<unknown> | null = null;
+  private worklet: Promise<void> | null = null;
   private car: CarId = 'classic';
   private files = new Map<CarId, Promise<ArrayBuffer>>();
   private windGain!: GainNode;
@@ -144,7 +143,7 @@ export class Sound {
     echo.normalize = false;
     echo.buffer = outdoorEcho(ctx);
     const wet = ctx.createGain();
-    wet.gain.value = 0.5;
+    wet.gain.value = 0.3;
     this.echoBus = ctx.createGain();
     this.echoBus.connect(this.engineBus);
     this.echoBus.connect(echo).connect(wet).connect(this.master);
@@ -206,7 +205,7 @@ export class Sound {
     const id = this.car;
     let samples: Float32Array[];
     try {
-      this.worklet ??= Promise.all([ctx.audioWorklet.addModule(workletUrl), ctx.audioWorklet.addModule(tapeUrl)]);
+      this.worklet ??= ctx.audioWorklet.addModule(tapeUrl);
       await this.worklet;
       const buffer = await ctx.decodeAudioData((await this.file(id)).slice(0)); // decodeAudioData가 원본을 비우므로 복사본을 준다
       samples = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
@@ -222,16 +221,16 @@ export class Sound {
     filter.type = 'lowpass';
     filter.frequency.value = TONE[id].closed;
     filter.Q.value = 0.5;
-    filter.connect(out).connect(TONE[id].natural ? this.engineBus : this.echoBus);
+    filter.connect(out).connect(TONE[id].mono ? this.echoBus : this.engineBus);
     const tracks = CYCLES[id].map(([take, first, ...lengths]) => {
       let t = first;
       return { take, times: [t, ...lengths.map((d) => (t += d / 1e5))] };
     });
-    const node = new AudioWorkletNode(ctx, TONE[id].natural ? 'engine-tape' : 'engine', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks } });
+    const node = new AudioWorkletNode(ctx, 'engine-tape', { numberOfInputs: 0, outputChannelCount: [samples.length], processorOptions: { samples, tracks } });
     const rpm = node.parameters.get('rpm')!;
     rpm.value = DRIVETRAINS[id].idle;
     node.connect(filter);
-    this.engine = { id, node, rpm, load: node.parameters.get('load'), filter, out };
+    this.engine = { id, node, rpm, load: node.parameters.get('load')!, filter, out };
   }
 
   private stopEngine(): void {
@@ -266,9 +265,9 @@ export class Sound {
     const tone = TONE[e.id];
     // 실제 엔진처럼 회전수와 힘이 조금씩 흔들린다. 일정하게 달려도 한 음으로 굳지 않는다.
     const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
-    e.rpm.setTargetAtTime(tone.natural ? rpm : rpm * (1 + 0.004 * sway), t, 0.03);
+    e.rpm.setTargetAtTime(rpm, t, 0.03);
     load = Math.max(0, load + 0.04 * sway);
-    e.load?.setTargetAtTime(Math.min(1, load), t, 0.03);
+    e.load.setTargetAtTime(Math.min(1, load), t, 0.03);
     const rev = rpm / DRIVETRAINS[e.id].redline;
     e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.05);
     e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.05);

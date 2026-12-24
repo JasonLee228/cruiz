@@ -14,12 +14,12 @@ interface Drivetrain {
 }
 
 export const DRIVETRAINS: Record<CarId, Drivetrain> = {
-  classic: { idle: 900, redline: 4000, tops: [10, 18, 27, 40], accel: 6.5, shift: 0.45 },
-  hatch: { idle: 800, redline: 6600, tops: [9, 16, 23, 31, 40, 50], accel: 7.5, shift: 0.28 },
-  // 배기음 녹음(675~3300rpm)을 원래 높이 가까이에서 들려주도록 낮은 회전에서 힘을 쓰는 큰 V8로 둔다
+  // 회전수 범위는 녹음에 담긴 범위에 맞춘다. 녹음을 크게 늘이거나 줄여 재생하면 전자음처럼 들린다.
+  classic: { idle: 1500, redline: 4000, tops: [13, 21, 30, 42], accel: 5.5, shift: 0.5 },
+  hatch: { idle: 800, redline: 6600, tops: [11, 18, 26, 34, 43, 52], accel: 6.5, shift: 0.32 },
   sports: { idle: 700, redline: 3800, tops: [19, 29, 42, 56, 70], accel: 9.5, shift: 0.35 },
-  suv: { idle: 660, redline: 4000, tops: [8, 13, 20, 28, 37, 48], accel: 6, shift: 0.38 },
-  van: { idle: 900, redline: 3900, tops: [8, 15, 24, 36], accel: 5, shift: 0.55 },
+  suv: { idle: 650, redline: 3200, tops: [10, 17, 25, 33, 42], accel: 5.5, shift: 0.45 },
+  van: { idle: 1350, redline: 3900, tops: [11, 18, 27, 37], accel: 4.5, shift: 0.55 },
 };
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));

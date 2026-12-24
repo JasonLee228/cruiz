@@ -56,7 +56,7 @@ body.driving::after { opacity: 1; }
 }
 .nav-link svg { width: 16px; height: 16px; }
 .nav-link:hover { color: var(--text); }
-.nav-link.active { background: var(--accent); color: var(--ink); }
+.nav-link.active, .nav-link[aria-pressed='true'] { background: var(--accent); color: var(--ink); }
 .icon-btn {
   display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 12px;
   background: var(--panel); transition: background-color 0.2s var(--ease);
@@ -65,7 +65,7 @@ body.driving::after { opacity: 1; }
 .icon-btn svg { width: 18px; height: 18px; }
 #btn-sound[aria-pressed='false'] { color: var(--soft); }
 #btn-sound[aria-pressed='true'] .sound-off, #btn-sound[aria-pressed='false'] .sound-on { display: none; }
-#btn-phase { display: none; }
+#btn-phase, #btn-map { display: none; }
 #settings-panel {
   position: absolute; top: 72px; right: var(--edge); width: min(300px, calc(100vw - 32px));
   padding: 20px; border-radius: 16px; background: var(--panel-solid);
@@ -82,6 +82,14 @@ kbd {
   position: fixed; top: 72px; left: var(--edge); z-index: 3; padding: 6px 10px; border-radius: 8px;
   font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; background: var(--panel); pointer-events: none;
 }
+
+/* 맵을 바꾸는 동안 풍경을 가린다. 계기판과 버튼은 위에 남는다 */
+#map-cover {
+  position: fixed; inset: 0; display: grid; place-items: center; background: #0d141c; pointer-events: none;
+  font-size: clamp(28px, 4vw, 52px); font-weight: 600; letter-spacing: -0.02em; opacity: 0; transition: opacity 0.3s ease;
+}
+#map-cover.on { opacity: 1; }
+body:not(.driving) #map-cover { color: transparent; } /* 시작 화면에서는 제목과 겹친다 */
 
 /* 시작 화면: 왼쪽에 제목, 오른쪽에 차, 아래에 차고 */
 #start {
@@ -228,7 +236,7 @@ kbd {
 /* 폰: 시간대는 버튼 하나로 돌리고, 차 목록은 옆으로 넘긴다 */
 @media (max-width: 720px), (max-height: 480px) {
   .phases { display: none; }
-  #btn-phase { display: grid; }
+  #btn-phase, #btn-map { display: grid; }
 }
 @media (max-width: 720px) {
   #start { padding: 88px 0 20px; gap: 24px; background: linear-gradient(transparent 30%, rgba(13, 20, 28, 0.72) 74%); }

@@ -18,6 +18,7 @@ npm run build    # dist/ 에 정적 빌드
 | ↑ ↓ | 가속 페달, 브레이크 (떼면 그 속도를 유지) |
 | A | 자동 주행 |
 | C | 카메라 (추적 / 운전석 / 시네마틱) |
+| N | 맵 바꾸기 (해안도로 / 도시고속도로) |
 
 모바일에서는 화면 왼쪽/오른쪽을 눌러 핸들을 돌려요.
 
@@ -43,6 +44,7 @@ src/
   world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사
   world/ground.ts   땅 재질 / road.ts 도로 / water.ts 바다 / plants.ts 식물 / rocks.ts 바위
   world/landmarks.ts 섬 마을, 대교와 도시, 터널
+  world/city.ts     도시고속도로 청크 / facade.ts 고층 건물 / along.ts 두 맵이 함께 쓰는 길가 도형
 scripts/check-gearbox.ts 구동계 점검 (최고 속도, 변속, 회전수)
 scripts/engine-cycles.py 엔진 녹음을 사이클 단위로 표시 (결과: public/assets/engine, src/engineCycles.json)
 public/assets/      배경 사진과 바위 모델, 엔진 녹음 (CC0, 출처는 CREDITS.md)

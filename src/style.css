@@ -155,6 +155,13 @@ kbd {
 @media (max-height: 480px) and (min-width: 561px) {
   #update-toast { left: auto; right: clamp(16px, 5vw, 64px); transform: none; }
 }
+/* 데스크탑: 오른쪽 아래. 창이 좁으면 가운데 속도 표시와 겹치므로 그 위로 올린다 */
+@media (pointer: fine) and (min-width: 561px) {
+  #update-toast { top: auto; bottom: 84px; left: auto; right: clamp(16px, 5vw, 64px); transform: none; }
+}
+@media (pointer: fine) and (min-width: 1440px) {
+  #update-toast { bottom: 22px; }
+}
 
 /* 주행 중 차종 변경 (왼쪽 아래) */
 #garage {

@@ -44,6 +44,12 @@ const SHAFTS = `
 
 export interface Post {
   render(): void;
+  /** object에 쓰인 셰이더를 만들기 시작한다. 여러 개가 동시에 만들어지고, 다 되면 끝난다. */
+  compile(object: THREE.Object3D): Promise<unknown>;
+  /** 블룸처럼 나중에야 쓰는 후처리 셰이더를 미리 만든다 */
+  compileEffects(): Promise<unknown>;
+  /** 화면에 내보내지 않고 그려 본다. 셰이더와 텍스처를 그래픽 칩에 올리는 것이 목적이라 화소는 하나만 칠한다. */
+  rehearse(): void;
   /** samples = 가장자리를 다듬는 MSAA 단계 */
   resize(samples: number): void;
   /** 밤에는 가로등·전조등이 살짝 번지게 한다 */
@@ -92,6 +98,29 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const final = new FullScreenQuad(material({}));
 
   return {
+    compile: (object) => {
+      renderer.setRenderTarget(target); // 셰이더는 그릴 곳의 색 공간에 따라 다르다
+      const done = renderer.compileAsync(object, camera, scene);
+      renderer.setRenderTarget(null);
+      return done;
+    },
+    compileEffects: () => {
+      const used = [copy.material, shafts.material, bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial] as THREE.Material[];
+      const quad = new THREE.PlaneGeometry(2, 2).deleteAttribute('normal'); // 후처리가 쓰는 판과 속성이 같아야 같은 셰이더가 된다
+      const quads = new THREE.Group().add(...used.map((m) => new THREE.Mesh(quad, m)));
+      renderer.setRenderTarget(half);
+      const done = renderer.compileAsync(quads, camera);
+      renderer.setRenderTarget(null);
+      return done;
+    },
+    rehearse: () => {
+      target.scissor.set(0, 0, 1, 1);
+      target.scissorTest = true;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      target.scissorTest = false;
+    },
     render: () => {
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);

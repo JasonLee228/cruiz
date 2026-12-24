@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { asset } from '../asset';
 import { textures } from './textures';
 
 /** 3D 스캔한 절벽과 바위 (Poly Haven, CC0). 삼각형을 줄여 rocks.bin 하나에 담고 사진은 rocks.webp 한 장에 모았다. */
@@ -18,7 +19,7 @@ export const CLIFF_SIZE = {
   cliffRound: { width: 8.2, front: 0.8 },
 } as const;
 
-interface Rock { position: Float32Array; normal: Int8Array; uv: Uint16Array; index: Uint16Array; far: Uint16Array }
+interface Rock { position: Float32Array; normal: Int8Array; uv: Uint16Array; levels: Uint16Array[] }
 const rocks = new Map<RockKind, Rock>();
 
 const SHADE = 200;
@@ -28,26 +29,13 @@ export const rockMaterial = new THREE.MeshLambertMaterial({
   shadowSide: THREE.DoubleSide,
 });
 
-/** 멀리서 볼 때 쓸 성긴 모양: 가로세로 28칸 격자에서 같은 칸에 든 정점을 하나로 모은다. */
-function simplify(p: Uint16Array, index: Uint16Array): Uint16Array {
-  const first = new Map<number, number>();
-  const cell = (v: number) => {
-    const [x, y, z] = [0, 1, 2].map((k) => Math.floor((p[v * 3 + k] / 65536) * 28));
-    const key = (x * 28 + y) * 28 + z;
-    if (!first.has(key)) first.set(key, v);
-    return first.get(key)!;
-  };
-  const out: number[] = [];
-  for (let i = 0; i < index.length; i += 3) {
-    const a = cell(index[i]), b = cell(index[i + 1]), c = cell(index[i + 2]);
-    if (a !== b && b !== c && a !== c) out.push(a, b, c);
-  }
-  return new Uint16Array(out);
-}
+/** 성긴 모양 두 단계가 원래 면에서 벗어나도 되는 거리 (m). 쓰는 거리에서는 반 화소 남짓이다. */
+const ERRORS = [0.04, 0.1];
 
 export async function loadRocks(): Promise<void> {
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}assets/rocks.bin`);
+    const [res, { MeshoptSimplifier }] = await Promise.all([fetch(asset('rocks.bin')), import('meshoptimizer/simplifier')]);
+    await MeshoptSimplifier.ready;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await res.arrayBuffer();
     const pad = (n: number) => Math.ceil(n / 4) * 4;
@@ -57,12 +45,12 @@ export async function loadRocks(): Promise<void> {
       const n = new Int8Array(buf, o, m.v * 3); o += pad(m.v * 3);
       const t = new Uint16Array(buf, o, m.v * 2); o += pad(m.v * 4);
       const index = new Uint16Array(buf, o, m.i);
+      const position = Float32Array.from(p, (v, i) => (v / 65535) * m.size + m.min[i % 3]);
       rocks.set(kind, {
-        position: Float32Array.from(p, (v, i) => (v / 65535) * m.size + m.min[i % 3]),
+        position,
         normal: n,
         uv: t,
-        index,
-        far: simplify(p, index),
+        levels: [index, ...ERRORS.map((e) => Uint16Array.from(MeshoptSimplifier.simplify(Uint32Array.from(index), position, 3, 0, e, ['ErrorAbsolute'])[0]))],
       });
     }
   } catch (err) {
@@ -73,20 +61,27 @@ export async function loadRocks(): Promise<void> {
 export interface RockItem { kind: RockKind; x: number; y: number; z: number; rot: number; scale: number; stretch?: number; shade: number; flip?: boolean }
 
 /** 멀면 성긴 모양으로 바꾼다. 화소보다 작은 삼각형을 그리느라 느려지지 않게 한다. */
-export function setRocksFar(mesh: THREE.Mesh, far: boolean): void {
-  const full = mesh.userData.full as number;
-  mesh.geometry.setDrawRange(far ? full : 0, far ? Infinity : full);
+export function setRocksLevel(mesh: THREE.Mesh, level: number): void {
+  mesh.userData.level = level;
+  range(mesh, level);
+}
+function range(mesh: THREE.Mesh, level: number): void {
+  const starts = mesh.userData.starts as number[];
+  mesh.geometry.setDrawRange(starts[level], starts[level + 1] - starts[level]);
 }
 
-/** 바위들을 메쉬 하나로 합친다 (그리기 호출 1번). 인덱스는 [온전한 모양, 성긴 모양] 순서로 이어 둔다. flip은 좌우를 뒤집어 같은 바위가 반복돼 보이지 않게 한다. */
+/** 바위들을 메쉬 하나로 합친다 (그리기 호출 1번). 인덱스는 온전한 모양부터 성긴 모양 순서로 이어 둔다. flip은 좌우를 뒤집어 같은 바위가 반복돼 보이지 않게 한다. */
 export function* buildRocks(items: RockItem[]): Generator<void, THREE.Mesh | null> {
   const list = items.filter((it) => rocks.has(it.kind));
   if (!list.length) return null;
-  let verts = 0, idx = 0, farIdx = 0;
-  for (const it of list) { const r = rocks.get(it.kind)!; verts += r.position.length / 3; idx += r.index.length; farIdx += r.far.length; }
+  let verts = 0;
+  const sizes = [0, 0, 0];
+  for (const it of list) { const r = rocks.get(it.kind)!; verts += r.position.length / 3; r.levels.forEach((l, i) => { sizes[i] += l.length; }); }
+  const starts = [0, sizes[0], sizes[0] + sizes[1], sizes[0] + sizes[1] + sizes[2]];
   const position = new Float32Array(verts * 3), normal = new Int8Array(verts * 4), uv = new Uint16Array(verts * 2), color = new Uint8Array(verts * 4);
-  const index = new Uint32Array(idx + farIdx);
-  let vo = 0, io = 0, fo = idx;
+  const index = new Uint32Array(starts[3]);
+  const at = [...starts];
+  let vo = 0;
   for (const it of list) {
     yield;
     const r = rocks.get(it.kind)!;
@@ -105,14 +100,16 @@ export function* buildRocks(items: RockItem[]): Generator<void, THREE.Mesh | nul
       color[o4 + 3] = 255;
     }
     uv.set(r.uv, vo * 2);
-    for (const [src, at] of [[r.index, io], [r.far, fo]] as const) for (let i = 0; i < src.length; i += 3) {
-      index[at + i] = src[i] + vo;
-      index[at + i + 1] = src[i + (it.flip ? 2 : 1)] + vo;
-      index[at + i + 2] = src[i + (it.flip ? 1 : 2)] + vo;
-    }
+    r.levels.forEach((src, l) => {
+      const o = at[l];
+      for (let i = 0; i < src.length; i += 3) {
+        index[o + i] = src[i] + vo;
+        index[o + i + 1] = src[i + (it.flip ? 2 : 1)] + vo;
+        index[o + i + 2] = src[i + (it.flip ? 1 : 2)] + vo;
+      }
+      at[l] += src.length;
+    });
     vo += n;
-    io += r.index.length;
-    fo += r.far.length;
   }
   // 정점 하나를 작은 정수로 담아 그래픽 메모리로 올리는 양을 절반으로 줄인다
   const g = new THREE.BufferGeometry();
@@ -123,8 +120,11 @@ export function* buildRocks(items: RockItem[]): Generator<void, THREE.Mesh | nul
   g.setIndex(new THREE.BufferAttribute(index, 1));
   g.computeBoundingSphere();
   const mesh = new THREE.Mesh(g, rockMaterial);
-  mesh.userData.full = idx;
-  setRocksFar(mesh, false);
+  mesh.userData.starts = starts;
+  setRocksLevel(mesh, 0);
+  // 그림자 지도 한 칸(4.7cm)보다 잘게 그릴 까닭이 없다
+  mesh.onBeforeShadow = () => range(mesh, Math.max(mesh.userData.level as number, 1));
+  mesh.onAfterShadow = () => range(mesh, mesh.userData.level as number);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;

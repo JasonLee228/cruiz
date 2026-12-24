@@ -6,7 +6,7 @@ import { CameraRig } from './car/camera';
 import { Input } from './input';
 import { ChunkManager, roadsideSamples, setNightLights } from './world/chunks';
 import { loadRocks } from './world/rocks';
-import { texturesReady } from './world/textures';
+import { sharpen, texturesReady } from './world/textures';
 import { Sky } from './world/sky';
 import { disposeGroup, Landmarks } from './world/landmarks';
 import { loadCarId, mountCarPicker } from './ui/carPicker';
@@ -25,6 +25,7 @@ const scene = new THREE.Scene();
 const sky = new Sky(scene);
 const world = new ChunkManager(scene);
 const landmarks = new Landmarks(scene);
+const rocksReady = loadRocks(); // 차와 함께 받는다
 await modelReady(getSpec(loadCarId()));
 const car = new Car(loadCarId() ?? undefined);
 scene.add(car.object);
@@ -121,14 +122,16 @@ const garageName = document.getElementById('garage-name')!;
 const picker = mountCarPicker([document.getElementById('car-picker')!, garagePanel], (spec) => {
   garageName.textContent = spec.name;
   // 모델 파일을 받는 동안에는 타던 차로 계속 달린다
-  void modelReady(spec).then(() => {
+  void modelReady(spec).then(async () => {
+    if (picker.current() !== spec) return;
+    const fresh = car.prepare(spec);
+    if (fresh) await post.compile(fresh); // 셰이더가 다 될 때까지도 타던 차로 달려 멈칫하지 않는다
     if (picker.current() !== spec) return;
     car.setType(spec);
     sound.setCar(spec);
   });
 });
 garageName.textContent = picker.current().name;
-sound.setCar(picker.current());
 function setGarageOpen(open: boolean): void {
   garagePanel.hidden = !open;
   garageButton.setAttribute('aria-expanded', String(open));
@@ -198,28 +201,48 @@ function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }
 
+/** 셰이더는 전조등이 켜졌을 때와 꺼졌을 때가 다르다. 둘 중 하나를 만들기 시작한다. */
+function compileFor(night: number): Promise<unknown> {
+  car.setNight(night);
+  const done = post.compile(scene);
+  car.setNight(sky.night);
+  return done;
+}
+
 /**
- * 출발 전에 게임에 나오는 것을 화면 밖 것까지 모두 한 번 그려 본다.
- * 셰이더와 텍스처가 이때 준비되므로 터널이나 도시를 처음 만날 때 멈칫하지 않는다.
+ * 첫 화면에 보이는 것만 준비한다. 셰이더는 작은 배경 사진을 받는 동안 한꺼번에 만들기 시작한다.
+ * 그리면서 만들면 하나씩 기다리느라 몇 배 오래 걸린다.
  */
-function warmUp(): void {
+async function warmUp(): Promise<void> {
+  await rocksReady;
   car.update(0, input.state);
   sky.update(0, car.object.position);
-  sky.updateEnvironment(renderer);
   world.update(car.z);
   landmarks.update(car.z, sky.night);
-  post.setNight(1);
+  await Promise.all([texturesReady, compileFor(sky.night)]);
+  sky.updateEnvironment(renderer);
+}
+
+/**
+ * 첫 화면이 뜬 뒤, 아직 안 나온 것(밤, 운전석, 터널, 도시)을 뒤에서 준비한다.
+ * 셰이더가 다 만들어진 다음 화면 밖에서 한 번씩 그려 두므로 처음 만날 때 멈칫하지 않는다.
+ */
+async function prepareRest(): Promise<void> {
   const samples = Landmarks.samples().add(roadsideSamples());
+  samples.traverse((o) => { o.frustumCulled = false; });
+  samples.visible = false;
   scene.add(samples);
-  const culled: THREE.Object3D[] = [];
-  scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o); } });
-  // 셰이더는 전조등이 켜졌을 때와 꺼졌을 때가 다르다
+  await Promise.all([compileFor(1), compileFor(0), post.compileEffects()]);
   for (const night of [0, 1]) for (const cockpit of [false, true]) {
+    await new Promise(requestAnimationFrame);
+    const inside = car.setCockpit(cockpit);
     car.setNight(night);
-    car.setCockpit(cockpit);
-    post.render();
+    samples.visible = true;
+    post.rehearse();
+    samples.visible = false;
+    car.setCockpit(inside);
+    car.setNight(sky.night);
   }
-  for (const o of culled) o.frustumCulled = true;
   scene.remove(samples);
   disposeGroup(samples);
 }
@@ -265,11 +288,13 @@ if (import.meta.env.PROD) watchForUpdate();
 // 테스트·스크린샷용 훅
 (window as unknown as { cruiz: unknown }).cruiz = { car, sky, rig, start, quality, renderer, input, world, sound };
 
-// 배경 사진과 바위 모델(약 4MB)을 먼저 받고 시작한다. 실패해도 멈추지 않는다.
-void Promise.all([texturesReady, loadRocks()]).then(() => {
-  warmUp();
+// 첫 화면에 필요한 것(약 1.5MB)만 받고 시작한다. 나머지는 달리는 동안 이어서 받는다.
+void warmUp().then(async () => {
   clock.getDelta();
   document.body.classList.add('ready');
   requestAnimationFrame(frame);
-  for (const spec of CARS) void modelReady(spec); // 나머지 차는 달리는 동안 미리 받아 둔다
+  sound.setCar(picker.current()); // 엔진 소리(약 1MB)가 첫 화면에 쓸 사진과 회선을 나눠 쓰지 않게 뒤로 미룬다
+  await new Promise((r) => setTimeout(r, 1000)); // 풍경이 다 나타날 때까지는 그래픽 칩에 다른 일을 시키지 않는다
+  await Promise.all([sharpen(), prepareRest()]);
+  for (const spec of CARS) void modelReady(spec); // 나머지 차도 미리 받아 둔다
 });

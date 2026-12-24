@@ -4,6 +4,8 @@ import { fogGlow, fogSun } from './fog';
 import { HAZE_GLSL, hazeUniforms, light, setEnvironment, SKY_GLSL, skyUniforms, SUN_AZIMUTH } from './light';
 import { buildMountains } from './mountains';
 
+/** 환경맵 한 면의 크기. three가 여섯 면과 흐린 단계를 가로 3배, 세로 4배 그림 한 장에 담는다. */
+const ENV_SIZE = 256;
 /** 하루 한 바퀴 (초). 4분이면 노을과 밤을 금방 만난다. */
 const DAY_LENGTH = 240;
 
@@ -56,7 +58,7 @@ export class Sky {
   private envScene = new THREE.Scene();
   /** 분위기마다 미리 구워 둔 반사용 환경맵과, 지금 시각에 맞게 둘을 섞은 결과 */
   private envMaps: THREE.Texture[] = [];
-  private envTarget: THREE.WebGLRenderTarget | null = null;
+  private envTarget = new THREE.WebGLRenderTarget(ENV_SIZE * 3, ENV_SIZE * 4, { type: THREE.HalfFloatType, depthBuffer: false });
   private envBlend = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: { a: { value: null }, b: { value: null }, t: { value: 0 } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -68,6 +70,9 @@ export class Sky {
   private v = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, startTime = 0.08) {
+    // 하늘 사진을 받기 전에도 셰이더를 만들 수 있게 빈 환경맵을 먼저 걸어 둔다
+    this.envTarget.texture.mapping = THREE.CubeUVReflectionMapping;
+    setEnvironment(this.envTarget.texture);
     this.time = startTime;
     this.fog = new THREE.Fog('#ffffff', 90, 730);
     scene.fog = this.fog;
@@ -90,7 +95,8 @@ export class Sky {
         fragmentShader: `varying vec3 vDir; ${HAZE_GLSL} ${SKY_GLSL}
           void main(){
             vec3 d = normalize(vDir);
-            vec3 c = mix(hazeColor(d), min(skyColor(d), vec3(1.9)), smoothstep(-0.005, 0.1, d.y)); // 블룸은 등불에만: 하늘은 문턱값 아래로
+            vec3 c = hazeColor(d);
+            if (d.y > -0.005) c = mix(c, min(skyColor(d), vec3(1.9)), smoothstep(-0.005, 0.1, d.y)); // 블룸은 등불에만: 하늘은 문턱값 아래로
             gl_FragColor = vec4(c, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
@@ -147,20 +153,16 @@ export class Sky {
       this.mix.set(...m.sky);
       light.haze.value.setRGB(...m.fog);
       light.glow.value.setRGB(...m.glow);
-      return pmrem.fromScene(this.envScene, 0, 0.1, 20).texture;
+      return pmrem.fromScene(this.envScene, 0, 0.1, 20, { size: ENV_SIZE }).texture;
     });
     this.mix.copy(mix);
     light.haze.value.copy(haze);
     pmrem.dispose();
-    const { width, height } = this.envMaps[0].image as { width: number; height: number };
-    this.envTarget = new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, depthBuffer: false });
-    this.envTarget.texture.mapping = THREE.CubeUVReflectionMapping;
-    setEnvironment(this.envTarget.texture);
   }
 
   /** 반사용 환경맵을 지금 시각에 맞춘다. 구워 둔 두 장을 섞기만 해서 달리는 중에도 가볍다. */
   updateEnvironment(renderer: THREE.WebGLRenderer): void {
-    if (!this.envTarget) this.bakeEnvironments(renderer);
+    if (!this.envMaps.length) this.bakeEnvironments(renderer);
     const { i, t } = this.moodAt();
     if (Math.abs(i + t - this.envAt) < 0.01) return;
     this.envAt = i + t;

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildCockpit, type Cockpit, type Trim } from './cockpit';
 import { buildExterior } from './exterior';
 import { Shell, type Body, type Cabin, type Frame } from './shell';
+import { addLods } from '../lod';
 import { carMaterials, carMesh, loadCar, type Look } from './model';
 import type { Rim } from './wheel';
 
@@ -192,6 +193,8 @@ export function buildCar(spec: CarSpec): CarModel {
   const put = (g: THREE.BufferGeometry, m: THREE.Material, shadow = true): THREE.Mesh => {
     const o = new THREE.Mesh(g, m);
     o.castShadow = o.receiveShadow = shadow;
+    if (!m.transparent) o.renderOrder = -1; // 차를 먼저 그려 뒤에 가려진 풍경은 칠하지 않는다
+    addLods(o);
     root.add(o);
     return o;
   };

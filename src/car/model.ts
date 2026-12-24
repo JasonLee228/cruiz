@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { asset } from '../asset';
 import { reflect } from '../world/light';
 import { SURFACE } from './paint';
 
@@ -43,7 +44,7 @@ export const carMesh = (id: string): CarMesh | undefined => loaded.get(id);
 export function loadCar(id: string): Promise<void> {
   let p = loading.get(id);
   if (!p) {
-    p = fetch(`${import.meta.env.BASE_URL}assets/cars/${id}.car`)
+    p = fetch(asset(`cars/${id}.car`))
       .then((r) => { if (!r.ok || !r.body) throw new Error(`${r.status}`); return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(); })
       .then((b) => { loaded.set(id, parse(b)); });
     p.catch(() => loading.delete(id));
@@ -88,6 +89,7 @@ function parse(buf: ArrayBuffer): CarMesh {
   const [seen, inner]: [number[], number[]] = [[], []];
   for (let k = 0; k < all.length; k += 3) (hide.has(tag[all[k] * 4]) || (edge.has(tag[all[k] * 4]) && at.getZ(all[k]) > DOORS) ? inner : seen).push(all[k], all[k + 1], all[k + 2]);
   const inside = out.body.clone();
+  inside.userData = {}; // clone은 userData를 나눠 쓴다. 성긴 모양(lod.ts)은 메시마다 다르다
   for (const key of Object.keys(out.body.attributes)) inside.setAttribute(key, out.body.attributes[key]);
   inside.setIndex(new THREE.BufferAttribute(new Uint32Array(inner), 1));
   out.body.setIndex(new THREE.BufferAttribute(new Uint32Array(seen), 1));
@@ -95,10 +97,13 @@ function parse(buf: ArrayBuffer): CarMesh {
 }
 
 const MAX = 40;
+/** 차체 위에 얇게 붙은 글자와 띠. 멀리서 차체를 성기게 그리면(lod.ts) 몇 mm 묻히므로 깊이만 살짝 앞으로 당긴다. */
+const DECALS = ['stripe', 'ink', 'chrome'];
 /** 재질 번호로 색과 광택을 찾는 재질 두 벌: 불투명한 곳과 유리 */
 export function carMaterials(mesh: CarMesh, look: Look, glow: { value: number }): { body: THREE.MeshPhysicalMaterial; wheel: THREE.MeshPhysicalMaterial; glass: THREE.MeshPhysicalMaterial } {
   const tone = Array.from({ length: MAX }, () => new THREE.Vector4(0, 0, 0, 0));
   const finish = Array.from({ length: MAX }, () => new THREE.Vector4(1, 0, 0, 0));
+  const raise = Array.from({ length: MAX }, (_, i) => (DECALS.includes(mesh.mats[i]) ? 0.008 : 0));
   const c = new THREE.Color();
   mesh.mats.forEach((m, i) => {
     const [color, rough, metal = 0, coat = 0, light = 0, extra = 0] = look[m] ?? BASE[m] ?? ['#ff00ff', 1];
@@ -113,9 +118,11 @@ export function carMaterials(mesh: CarMesh, look: Look, glow: { value: number })
       shadowSide: THREE.DoubleSide,
     }));
     m.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, { glow, tone: { value: tone }, finish: { value: finish } });
+      Object.assign(s.uniforms, { glow, tone: { value: tone }, finish: { value: finish }, raise: { value: raise } });
       s.vertexShader = s.vertexShader
-        .replace('void main() {', `attribute vec4 tag; uniform vec4 tone[${MAX}]; uniform vec4 finish[${MAX}];
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          if (raise[id] > 0.0) { vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1.0 - raise[id] / length(mvPosition.xyz)), 1.0); gl_Position.z = q.z / q.w * gl_Position.w; }`)
+        .replace('void main() {', `attribute vec4 tag; uniform vec4 tone[${MAX}]; uniform vec4 finish[${MAX}]; uniform float raise[${MAX}];
           varying vec4 vTone; varying vec4 vFinish; varying float vOpen; varying vec3 vAt; varying vec3 vFacing;
           void main() { int id = int(tag.x + 0.5); vTone = tone[id]; vFinish = finish[id]; vOpen = tag.y / 255.0; vAt = position; vFacing = normal;`);
       s.fragmentShader = s.fragmentShader

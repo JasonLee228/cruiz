@@ -1,6 +1,7 @@
 // 주행 소리: 엔진은 실제 녹음, 바람·노면과 멀리 파도는 Web Audio로 만든다.
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 첫 클릭·터치·키 입력에서 켠다.
 
+import { asset } from './asset';
 import type { CarId, CarSpec } from './car/models';
 import { DRIVETRAINS, type Gearbox } from './car/gearbox';
 import engineCycles from './engineCycles.json';
@@ -191,7 +192,7 @@ export class Sound {
   private file(id: CarId): Promise<ArrayBuffer> {
     let f = this.files.get(id);
     if (!f) {
-      f = fetch(`${import.meta.env.BASE_URL}assets/engine/${id}.mp3`).then((r) => {
+      f = fetch(asset(`engine/${id}.mp3`)).then((r) => {
         if (!r.ok) throw new Error(`${r.status} ${r.url}`);
         return r.arrayBuffer();
       });

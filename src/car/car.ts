@@ -68,14 +68,27 @@ export class Car {
     this.setType(getSpec(id ?? null));
   }
 
-  /** 차종을 바꾼다. 위치와 속도는 그대로 유지한다. */
-  setType(spec: CarSpec): void {
-    if (this.model) this.object.remove(this.model);
+  private modelOf(spec: CarSpec): CarModel {
     let m = this.built.get(spec.id);
     if (!m) {
       m = buildCar(spec);
       this.built.set(spec.id, m);
     }
+    return m;
+  }
+
+  /** 아직 타 보지 않은 차를 미리 만든다. 셰이더를 준비할 모델을 돌려준다. 이미 만든 차면 null. */
+  prepare(spec: CarSpec): THREE.Group | null {
+    if (this.built.has(spec.id)) return null;
+    const m = this.modelOf(spec);
+    m.headlight.visible = false; // 켜진 등의 수가 지금 장면과 같아야 같은 셰이더가 만들어진다. setType이 다시 맞춘다
+    return m.root;
+  }
+
+  /** 차종을 바꾼다. 위치와 속도는 그대로 유지한다. */
+  setType(spec: CarSpec): void {
+    if (this.model) this.object.remove(this.model);
+    const m = this.modelOf(spec);
     this.model = m.root;
     this.object.add(m.root);
     this.wheels = m.wheels;
@@ -94,11 +107,11 @@ export class Car {
     this.place();
   }
 
-  /** 운전석 뷰에서는 실내를 보이고, 안에서 안 보이는 바퀴는 숨긴다. */
-  setCockpit(on: boolean): void {
-    if (on === this.inCockpit) return;
-    this.inCockpit = on;
-    this.showCockpit(this.cockpit, on);
+  /** 운전석 뷰에서는 실내를 보이고, 안에서 안 보이는 바퀴는 숨긴다. 바꾸기 전 상태를 돌려준다. */
+  setCockpit(on: boolean): boolean {
+    const was = this.inCockpit;
+    if (on !== was) this.showCockpit(this.cockpit, this.inCockpit = on);
+    return was;
   }
 
   private showCockpit(c: Cockpit, on: boolean): void {

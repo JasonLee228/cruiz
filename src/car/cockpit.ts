@@ -400,5 +400,7 @@ export function buildCockpit(spec: CarSpec, s: Shell): Cockpit {
   mount.add(steering);
   group.add(mount);
 
+  // 실내는 화면을 크게 덮는다. 먼저 그려 뒤에 가려진 풍경은 칠하지 않는다
+  group.traverse((o) => { o.renderOrder = -1; });
   return { group, steering, eye, maxBack: Math.max(0, roofEnd - seatZ - 0.2), dial, hidden: [] };
 }

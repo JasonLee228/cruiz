@@ -8,7 +8,7 @@ import { reflect } from './light';
 import { mulberry32, noise2 } from './random';
 import { roadMaterial } from './road';
 import { advance, type Steps } from './steps';
-import { buildRocks, CLIFF_SIZE, setRocksFar, type RockItem, type RockKind } from './rocks';
+import { buildRocks, CLIFF_SIZE, setRocksLevel, type RockItem, type RockKind } from './rocks';
 import { waterMaterial } from './water';
 
 const CHUNK_LENGTH = 80;
@@ -17,7 +17,8 @@ const ROAD_STEP = 2;
 const ROWS = CHUNK_LENGTH / ROAD_STEP;
 /** 풀은 이 청크 거리 안에서만 그린다 */
 const GRASS_CHUNKS = 1;
-/** 바위는 이 청크 거리부터 성긴 모양으로 그린다 */
+/** 바위는 이 청크 거리부터 조금 성긴 모양, 더 멀면 아주 성긴 모양으로 그린다 */
+const ROCKS_MID = 2;
 const ROCKS_FAR = 3;
 
 // 지형 열 간격: 도로 옆은 촘촘하게, 먼 산은 성기게
@@ -101,6 +102,7 @@ function* buildTerrain(z0: number): Generator<void, THREE.BufferGeometry> {
   const count = cols * (ROWS + 1);
   const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), uv = new Float32Array(count * 2);
   const splat = new Float32Array(count * 4), road = new Float32Array(count * 2);
+  const deep = new Uint8Array(count); // 바다에 완전히 잠겨 보이지 않는 곳
   const index: number[] = [];
   const n = new THREE.Vector3();
   for (let r = 0; r <= ROWS; r++) {
@@ -121,6 +123,7 @@ function* buildTerrain(z0: number): Generator<void, THREE.BufferGeometry> {
       nor.set([n.x, n.y, n.z], i * 3);
       uv.set([x, z - z0], i * 2);
       road.set([lat, s], i * 2);
+      deep[i] = lat > 0 && y < water - 3.5 ? 1 : 0;
       const d = Math.abs(lat);
       const gravel = 1 - THREE.MathUtils.smoothstep(d, 5.4, 7.6);
       const rock = THREE.MathUtils.smoothstep(1 - n.y, 0.16, 0.34) * (1 - gravel);
@@ -129,7 +132,8 @@ function* buildTerrain(z0: number): Generator<void, THREE.BufferGeometry> {
       splat.set([grass, gravel, rock * (1 - beach * 0.6), beach], i * 4);
       if (r && c) {
         const a = i - cols - 1, b = i - cols, cc = i - 1;
-        index.push(a, b, cc, b, i, cc);
+        // 물 밑 땅은 가장 비싼 재질로 칠한 뒤 바닷물에 덮이므로 만들지 않는다
+        if (!(deep[a] && deep[b] && deep[cc] && deep[i])) index.push(a, b, cc, b, i, cc);
       }
     }
   }
@@ -177,6 +181,13 @@ const tint = (rand: () => number, amount: number): [number, number, number] => {
   const warm = (rand() - 0.5) * amount * 0.5;
   return [k + warm, k, k - warm * 0.6];
 };
+
+/** 달려오는 쪽에서 가까운 것부터 그리도록 줄 세운다. 가려진 나무와 풀은 칠하지 않고 건너뛴다. */
+function nearFirst(list: Plant[], z0: number): Plant[] {
+  const x = roadX(z0), z = z0 + 10;
+  const away = (p: Plant): number => (p.x - x) ** 2 + (p.z - z) ** 2;
+  return list.sort((a, b) => away(a) - away(b));
+}
 
 /** 나무와 덤불. 넓은 얼룩(noise)에 따라 침엽수 숲과 활엽수 숲이 갈린다. */
 function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]> {
@@ -449,8 +460,8 @@ class Chunk {
     yield;
     this.rocks = yield* buildRocks(scatterRocks(z0, rand));
     add(this.rocks);
-    add(buildPlants(yield* scatterTrees(z0, rand), true));
-    const grass = buildPlants(yield* scatterGrass(z0, rand), false);
+    add(buildPlants(nearFirst(yield* scatterTrees(z0, rand), z0), true));
+    const grass = buildPlants(nearFirst(yield* scatterGrass(z0, rand), z0), false);
     if (grass) grass.visible = false; // 가까워지면 ChunkManager가 켠다
     this.grass = grass;
     add(grass);
@@ -514,7 +525,7 @@ export class ChunkManager {
       }
       const away = Math.abs(index - current);
       if (chunk.grass) chunk.grass.visible = away <= GRASS_CHUNKS;
-      if (chunk.rocks) setRocksFar(chunk.rocks, away >= ROCKS_FAR);
+      if (chunk.rocks) setRocksLevel(chunk.rocks, away >= ROCKS_FAR ? 2 : away >= ROCKS_MID ? 1 : 0);
     }
   }
 }

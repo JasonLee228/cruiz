@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lodInput, type LodInput } from './lodInput';
 
 /**
  * 차는 가까이서 보려고 삼각형을 20만 개 넘게 쓰지만, 달릴 때는 대부분 화소보다 작아 그래픽 칩만 힘들게 한다.
@@ -11,53 +12,44 @@ const ERRORS = [0.0007, 0.002, 0.005, 0.02];
 const TOLERANCE = 0.5;
 
 interface Range { start: number; count: number; error: number }
-export interface LodRequest { id: number; position: Float32Array; extra: Float32Array; width: number; index: Uint32Array; errors: number[] }
+export interface LodRequest extends LodInput { id: number; errors: number[] }
 export interface LodReply { id: number; levels: Uint32Array[] }
 
 let worker: Worker | undefined;
 const waiting = new Map<number, THREE.BufferGeometry>();
 let nextId = 0;
 
-/** 면이 휘거나 무늬가 밀리는 것도 어긋남으로 친다. 속성 하나가 1만큼 달라지는 것이 몇 m 어긋난 셈인지. */
-const WEIGHTS: Record<string, number> = { normal: 0.01, color: 0.01, uv: 1 };
-
 function request(g: THREE.BufferGeometry): void {
   worker ??= start();
-  const p = g.attributes.position;
-  const used = Object.entries(WEIGHTS).filter(([name]) => g.attributes[name]);
-  const width = used.reduce((n, [name]) => n + (name === 'uv' ? 2 : 3), 0);
-  const extra = new Float32Array(p.count * width);
-  let at = 0;
-  for (const [name, weight] of used) {
-    const a = g.attributes[name], size = name === 'uv' ? 2 : 3;
-    for (let i = 0; i < p.count; i++) for (let c = 0; c < size; c++) extra[i * width + at + c] = a.getComponent(i, c) * weight;
-    at += size;
-  }
   waiting.set(nextId, g);
-  const message: LodRequest = { id: nextId++, position: p.array as Float32Array, extra, width, index: new Uint32Array(g.index!.array), errors: ERRORS };
-  worker.postMessage(message, [extra.buffer, message.index.buffer]);
+  const message: LodRequest = { id: nextId++, ...lodInput(g), errors: ERRORS };
+  worker.postMessage(message, [message.extra.buffer, message.index.buffer]);
 }
 
 function start(): Worker {
   const w = new Worker(new URL('./lod.worker.ts', import.meta.url), { type: 'module' });
   w.onmessage = ({ data }: MessageEvent<LodReply>) => {
-    const g = waiting.get(data.id)!;
+    attach(waiting.get(data.id)!, data.levels);
     waiting.delete(data.id);
-    const full = g.index!.array;
-    const index = new Uint32Array(data.levels.reduce((n, l) => n + l.length, full.length));
-    index.set(full);
-    const ranges: Range[] = [{ start: 0, count: full.length, error: 0 }];
-    let start = full.length;
-    data.levels.forEach((l, i) => {
-      index.set(l, start);
-      ranges.push({ start, count: l.length, error: ERRORS[i] });
-      start += l.length;
-    });
-    g.setIndex(new THREE.BufferAttribute(index, 1));
-    g.userData.lods = ranges;
   };
   w.onerror = (e) => console.warn('성긴 차 모양을 만들지 못해 온전한 모양으로 그립니다', e.message);
   return w;
+}
+
+/** 온전한 모양 뒤에 성긴 모양들을 이어 붙이고, 그릴 때 쓸 범위를 적어 둔다 */
+function attach(g: THREE.BufferGeometry, levels: Uint32Array[]): void {
+  const full = g.index!.array;
+  const index = new Uint32Array(levels.reduce((n, l) => n + l.length, full.length));
+  index.set(full);
+  const ranges: Range[] = [{ start: 0, count: full.length, error: 0 }];
+  let start = full.length;
+  levels.forEach((l, i) => {
+    index.set(l, start);
+    ranges.push({ start, count: l.length, error: ERRORS[i] });
+    start += l.length;
+  });
+  g.setIndex(new THREE.BufferAttribute(index, 1));
+  g.userData.lods = ranges;
 }
 
 const center = new THREE.Vector3();

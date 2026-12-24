@@ -117,7 +117,7 @@ export class CameraRig {
     const o = this.offset;
     this.camera.position.set(p.x + cos * o.x - sin * o.z, p.y + o.y, p.z - sin * o.x - cos * o.z);
     const l = this.lookOffset;
-    this.target.set(p.x + cos * l.x - sin * l.z, p.y + l.y, p.z - sin * l.x - cos * l.z);
+    this.target.set(p.x + cos * l.x - sin * l.z, p.y + l.y + Math.sin(elapsed * 41) * car.jolt * 0.35, p.z - sin * l.x - cos * l.z);
     this.camera.lookAt(this.target);
   }
 
@@ -165,7 +165,7 @@ export class CameraRig {
     const o = car.object;
     o.updateMatrixWorld();
     const e = car.cockpit.eye;
-    const shake = speedT * speedT * 0.004;
+    const shake = speedT * speedT * 0.004 + car.jolt * 0.03;
     // 눈을 시트 등받이 쪽으로 조금 물려 핸들 아래 발밑까지 보이게 한다.
     // 세로 화면은 가로 시야가 좁으므로 더 물려 앞유리와 실내가 더 많이 들어오게 한다.
     const back = Math.min(0.25 + portrait * 0.2, car.cockpit.maxBack);

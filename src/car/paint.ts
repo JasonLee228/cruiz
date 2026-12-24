@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { reflect } from '../world/light';
+import { reflect } from '../world/reflect'; // 워커에서도 쓰므로 사진을 받는 light.ts는 부르지 않는다
 
 /** 표면 재질 하나. c 색, r 거칠기, m 금속성, h 높이(0.5가 기준, 낮으면 파인 틈), glow 밤에 켜지는 정도 */
 export interface Finish { c: string | CanvasGradient; r: number; m?: number; h?: number; glow?: number }
@@ -54,7 +54,8 @@ export class Paint {
     const r = Math.ceil(top * this.k);
     this.origin = { side: [0, CELL], front: [0, CELL + r], rear: [Math.ceil(wid * this.k) + 8, CELL + r], top: [0, CELL + r * 2 + 10] };
     const mk = (): CanvasRenderingContext2D => {
-      const c = document.createElement('canvas');
+      // 워커(trafficShapes.worker.ts)에서도 그린다
+      const c = typeof document === 'undefined' ? new OffscreenCanvas(this.w, this.hgt) as unknown as HTMLCanvasElement : document.createElement('canvas');
       c.width = this.w; c.height = this.hgt;
       return c.getContext('2d')!;
     };
@@ -148,40 +149,45 @@ export class Paint {
     const map = tex(this.color);
     map.colorSpace = THREE.SRGBColorSpace;
     const surf = tex(this.surf);
-    const body = reflect(new THREE.MeshPhysicalMaterial({
-      map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
-      roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.03, vertexColors: true,
-    }));
-    body.onBeforeCompile = (s) => {
-      s.uniforms.glow = glow;
-      s.vertexShader = s.vertexShader
-        .replace('void main() {', 'varying vec3 vAt; varying vec3 vFacing;\nvoid main() {\nvAt = position; vFacing = normal;');
-      s.fragmentShader = s.fragmentShader
-        .replace('void main() {', `${SURFACE}\nvoid main() {`)
-        // color.r 손으로 넣은 그늘, color.g 주변에 가려 하늘빛이 덜 드는 정도 (shade.ts)
-        .replace('#include <color_fragment>', 'diffuseColor.rgb *= vColor.r;')
-        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>`)
-        .replace('#include <metalnessmap_fragment>', `
-          float mg = texture2D(metalnessMap, vMetalnessMapUv).b * 2.0;
-          float metalnessFactor = mg < 1.0 ? mg : 0.0;
-          totalEmissiveRadiance += diffuseColor.rgb * max(mg - 1.0, 0.0) * glow;`)
-        // 메탈릭 도장의 알갱이: 투명막 아래 면만 알갱이마다 조금씩 다른 쪽을 본다
-        .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
-          if (metalnessFactor > 0.1 && metalnessFactor < 0.8) {
-            vec3 q = vAt * 700.0;
-            float seen = 1.0 - smoothstep(0.6, 2.2, length(fwidth(q)));
-            if (seen > 0.0) normal = normalize(normal + (hash3(floor(q)) - 0.5) * 0.5 * seen);
-          }`)
-        // 투명 도장막은 매끈한 면(도장·유리·크롬)에만 얹는다. 고무와 플라스틱은 무광으로 남긴다.
-        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);')
-        .replace('#include <aomap_fragment>', `
-          reflectedLight.indirectDiffuse *= vColor.g;
-          float mirrorOpen = smoothstep(0.1, 0.9, vColor.g);
-          reflectedLight.indirectSpecular *= mirrorOpen;
-          clearcoatSpecularIndirect *= mirrorOpen;`);
-    };
-    return body;
+    return paintMaterial(map, surf, glow);
   }
+}
+
+/** 도장 그림 두 장(색, 높이·거칠기·금속)을 입힌 차체 재질 */
+export function paintMaterial(map: THREE.Texture, surf: THREE.Texture, glow: { value: number }): THREE.MeshPhysicalMaterial {
+  const body = reflect(new THREE.MeshPhysicalMaterial({
+    map, roughnessMap: surf, metalnessMap: surf, bumpMap: surf, bumpScale: 1.6,
+    roughness: 1, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.03, vertexColors: true,
+  }));
+  body.onBeforeCompile = (s) => {
+    s.uniforms.glow = glow;
+    s.vertexShader = s.vertexShader
+      .replace('void main() {', 'varying vec3 vAt; varying vec3 vFacing;\nvoid main() {\nvAt = position; vFacing = normal;');
+    s.fragmentShader = s.fragmentShader
+      .replace('void main() {', `${SURFACE}\nvoid main() {`)
+      // color.r 손으로 넣은 그늘, color.g 주변에 가려 하늘빛이 덜 드는 정도 (shade.ts)
+      .replace('#include <color_fragment>', 'diffuseColor.rgb *= vColor.r;')
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>`)
+      .replace('#include <metalnessmap_fragment>', `
+        float mg = texture2D(metalnessMap, vMetalnessMapUv).b * 2.0;
+        float metalnessFactor = mg < 1.0 ? mg : 0.0;
+        totalEmissiveRadiance += diffuseColor.rgb * max(mg - 1.0, 0.0) * glow;`)
+      // 메탈릭 도장의 알갱이: 투명막 아래 면만 알갱이마다 조금씩 다른 쪽을 본다
+      .replace('#include <clearcoat_normal_fragment_begin>', `#include <clearcoat_normal_fragment_begin>
+        if (metalnessFactor > 0.1 && metalnessFactor < 0.8) {
+          vec3 q = vAt * 700.0;
+          float seen = 1.0 - smoothstep(0.6, 2.2, length(fwidth(q)));
+          if (seen > 0.0) normal = normalize(normal + (hash3(floor(q)) - 0.5) * 0.5 * seen);
+        }`)
+      // 투명 도장막은 매끈한 면(도장·유리·크롬)에만 얹는다. 고무와 플라스틱은 무광으로 남긴다.
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - smoothstep(0.42, 0.55, roughnessFactor);')
+      .replace('#include <aomap_fragment>', `
+        reflectedLight.indirectDiffuse *= vColor.g;
+        float mirrorOpen = smoothstep(0.1, 0.9, vColor.g);
+        reflectedLight.indirectSpecular *= mirrorOpen;
+        clearcoatSpecularIndirect *= mirrorOpen;`);
+  };
+  return body;
 }
 
 export const SURFACE = /* glsl */ `

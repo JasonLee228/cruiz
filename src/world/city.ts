@@ -4,7 +4,7 @@ import { buildRoad, CHUNK_LENGTH, lampGlowMaterial, lampLens, lampPole, metalMat
 import { Blocks, CONCRETE, FLAT, GLASS, LIGHT, OFFICE } from './facade';
 import { LAMP_EVERY } from './ground';
 import { light, reflect } from './light';
-import { cityGround, CITY_HALF_WIDTH, inCity, onLap, railAt, riverAt, roadDX, terrainY, waterY, wideAt } from './path';
+import { cityGround, inCity, onLap, otherCentre, otherHalf, railAt, riverAt, roadDX, terrainY, waterY, wideAt } from './path';
 import { buildPlants, type Plant, type PlantKind } from './plants';
 import type { Steps } from './steps';
 import { textures } from './textures';
@@ -79,10 +79,6 @@ function signTexture(): THREE.CanvasTexture {
 export function setSignLight(night: number): void {
   signMaterial.color.setScalar(0.85 - night * 0.45);
 }
-
-/** 반대편 차로: 우리 길이 넓어지는 만큼 함께 넓어진다 */
-const otherHalf = (z: number): number => CITY_HALF_WIDTH * wideAt(z);
-const otherCentre = (z: number): number => -(railAt(z) + 1.5 + otherHalf(z));
 
 /** 안쪽 면이 비스듬한 콘크리트 방호벽 (뉴저지형). at = 도로 쪽 밑동, side = 바깥 방향 */
 const barrier = (at: number, side: number, top: number, foot: number): Profile =>

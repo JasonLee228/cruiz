@@ -20,7 +20,8 @@ export const SWATCHES = {
   amber: { c: '#b4540a', r: 0.1, glow: 0.12 } as Finish, cream: { c: '#e9e3d2', r: 0.35 } as Finish,
   gloss: { c: '#0a0b0d', r: 0.16 } as Finish, drl: { c: '#f4f8ff', r: 0.1, glow: 1 } as Finish,
   tail: { c: '#ff2413', r: 0.1, glow: 1 } as Finish, seat: { c: '#2b2b2f', r: 0.7 } as Finish,
-  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish,
+  mirror: { c: '#9fb0bb', r: 0.03, m: 1 } as Finish, rim: { c: '#a5101a', r: 0.26, m: 0.55 } as Finish,
+  yellow: { c: '#d9a208', r: 0.35 } as Finish, white: { c: '#e6e7e6', r: 0.4 } as Finish,
 };
 export type Swatch = keyof typeof SWATCHES;
 export type View = 'side' | 'front' | 'rear' | 'top';

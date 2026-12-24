@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { buildCockpit, type Cockpit, type Trim } from './cockpit';
 import { buildExterior } from './exterior';
-import type { Body, Cabin } from './shell';
+import { RS_ROWS } from './rs';
+import type { Body, Cabin, Carved } from './shell';
 import type { Rim } from './wheel';
 
 export type { Cockpit } from './cockpit';
@@ -17,7 +18,7 @@ export interface CarSpec {
   upper?: string;
   length: number;
   width: number;
-  body: Body;
+  body: Body | Carved;
   cabin: Cabin;
   /** 비치는 유리와 속이 파인 등·그릴로 만든 차. 면도 더 촘촘하다 */
   clear?: true;
@@ -81,29 +82,23 @@ export const CARS: CarSpec[] = [
     maxSpeed: 33, seatZ: 0.28, eyeDrop: 0.18,
   },
   {
-    // G82 세대 M4 오마주
-    id: 'sports', name: 'Sports', color: '#17734a', metal: 0.55, clear: true,
-    length: 4.79, width: 1.93,
+    // 현행(992) 911 GT3 RS 오마주
+    id: 'sports', name: 'Sports', color: '#bdb8ae', metal: 0, clear: true,
+    length: 4.57, width: 1.94,
     body: {
-      front: -2.4, rear: 2.39, width: 1.86, bottom: 0.15, mid: 0.46,
-      top: [[-2.4, 0.74], [-2.2, 0.8], [-1.9, 0.87], [-1.5, 0.93], [-1.0, 0.965], [-0.7, 0.98], [0.2, 0.995], [1.3, 1.03], [1.9, 1.05], [2.39, 1.04]],
-      nose: { across: 0.72, down: 0.12, p: 2.5 }, tail: { across: 0.55, down: 0.12, p: 2.7 },
-      noseLine: [[0.15, 0.06], [0.26, 0], [0.45, 0], [0.6, 0.015], [0.72, 0.05], [0.88, 0.15]],
-      tailLine: [[0.15, 0.17], [0.3, 0.08], [0.42, 0.03], [0.56, 0], [0.74, 0.045], [0.9, 0.05], [1.0, 0.01], [1.05, 0]],
-      side: [[0, 0.93], [0.14, 0.96], [0.35, 0.96], [0.55, 0.975], [0.74, 0.99], [0.8, 0.965], [1, 0.9]],
-      shoulder: 0.85, square: 2.6, flare: 0.045, crest: 0.025, arch: 0.385, axles: [-1.54, 1.317], wheelR: 0.345,
-      bulge: { x: 0.36, w: 0.1, h: 0.02 },
-      folds: [{ line: [[-1.25, 0.8], [0.3, 0.86], [2.1, 0.92]], depth: 0.014, fade: 0.18 }, { line: [[-1.15, 0.36], [-0.2, 0.42], [1.0, 0.56]], depth: 0.03, fade: 0.27 }],
-      dents: [{ end: -1, at: [0.62, 0.42], r: [0.2, 0.1], depth: 0.045 }, { end: -1, at: [0.21, 0.66], r: [0.15, 0.05], depth: -0.012 }, { end: 1, at: [0.75, 0.62], r: [0.16, 0.12], depth: 0.03 }],
+      front: -2.28, rear: 2.28, width: 1.92, bottom: 0.15,
+      top: [[-2.28, 0.6], [-1.6, 0.77], [-0.9, 0.9], [0, 0.93], [1, 0.95], [2.28, 0.88]],
+      arch: 0.392, axles: [-1.27, 1.187], wheelR: 0.356, rows: RS_ROWS,
     },
+    // 운전석에서 보이는 기둥과 천장 자리
     cabin: {
-      line: [[-0.86, 0.92], [-0.5, 1.13], [-0.2, 1.29], [0.0, 1.355], [0.22, 1.388], [0.5, 1.385], [0.85, 1.335], [1.2, 1.245], [1.55, 1.13], [1.95, 0.98]],
-      width: 0.84, tumble: 0.25, bow: [0.24, 0.12], bend: 2.2, corner: 0.09,
+      line: [[-0.9, 0.9], [-0.56, 1.06], [-0.19, 1.225], [0.0, 1.29], [0.2, 1.305], [0.5, 1.285], [0.81, 1.22], [1.18, 1.13], [1.57, 1.01], [1.85, 0.92]],
+      width: 0.82, tumble: 0.26, bow: [0.24, 0.12], bend: 2.2, corner: 0.09,
     },
     glassView: ['top', 'top'],
-    wheel: { r: 0.345, width: 0.28, rim: 0.265, style: 'star' },
-    trim: { dash: '#26272a', panel: '#2b2e33', seat: '#1d1d20', accent: '#2f8f63' },
-    maxSpeed: 44, seatZ: 0.42, eyeDrop: 0.15,
+    wheel: { r: 0.356, width: 0.3, rim: 0.283, style: 'fork' },
+    trim: { dash: '#232427', panel: '#2b2e33', seat: '#1d1d20', accent: '#b3222a' },
+    maxSpeed: 44, seatZ: 0.24, eyeDrop: 0.15,
   },
   {
     id: 'suv', name: 'SUV', color: '#a5492a', metal: 0.2,

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { CarSpec } from './models';
 import { CHROME, GAP, Paint, PLASTIC, RUBBER, circle, curve, mirror, shape, type Finish, type Pt, type View } from './paint';
-import { Parts, Shell, block, rod } from './shell';
+import { Loft, Parts, Shell, block, rod, spline, type Frame } from './shell';
+import { Sculpt } from './sculpt';
 import type { Swatch } from './paint';
 import { buildWheel } from './wheel';
 
@@ -9,7 +10,7 @@ const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(
 const HOUSING: Finish = { c: '#0a0b0d', r: 0.07 };
 
 /** 그림 그리는 동안 쓰는 도구 묶음 */
-interface Kit { p: Paint; s: Shell; spec: CarSpec; body: Finish; hits: Lookup }
+interface Kit { p: Paint; s: Shell; spec: CarSpec; body: Finish; hits: Lookup; carved?: Sculpt }
 /** 창 유리의 색과 진하기 */
 const TINT = ['8,11,13', 0.68] as const;
 type Lookup = (from: THREE.Vector3, dir: THREE.Vector3) => { at: THREE.Vector3; n: THREE.Vector3 };
@@ -102,7 +103,7 @@ const both = (half: THREE.Vector3[]): THREE.Vector3[] => [...half.slice(1).rever
 function mirrors(k: Kit, out: Parts, z: number, shell: 'paint' | 'chrome' | 'plastic', size = 1, round = false): void {
   const { s, spec } = k;
   const y = s.belt(z) + 0.1;
-  const x = spec.width / 2 + (spec.clear ? -0.03 : 0.05);
+  const x = spec.width / 2 + (k.carved ? -0.09 : spec.clear ? -0.03 : 0.05);
   if (round) {
     out.pair(() => rod([V(x - 0.12, y - 0.12, z + 0.02), V(x - 0.04, y - 0.05, z), V(x + 0.01, y, z)], 0.008), 'chrome');
     out.pair(() => new THREE.SphereGeometry(0.075, 20, 12).scale(1, 1, 0.45).translate(x + 0.03, y + 0.03, z), 'chrome');
@@ -156,14 +157,6 @@ function archTrim(k: Kit, out: Parts, wide: number): void {
 
 const horizontalBars = (p: Paint, area: Path2D, y0: number, y1: number, step: number, f: Finish, w: number): void =>
   p.clip(area, () => { for (let y = y0; y <= y1; y += step) p.line(curve([[-1, y], [1, y]]), w, f); });
-
-/** 앞유리와 뒷유리 사이의 지붕판 */
-function roofPanel(k: Kit, y0: number, y1: number, u: number, f: Finish): void {
-  const [a, b] = [k.s.sAt(y0, 0), k.s.sAt(y1, 1)];
-  const t = 1 + Math.acos(u ** 1.8) / (Math.PI / 2);
-  const edge = Array.from({ length: 21 }, (_, i): Pt => { const q = k.s.cabinPoint(THREE.MathUtils.lerp(a, b, i / 20), t); return [q.z, q.x]; });
-  k.p.view('top').fill(shape([[edge[0][0], -0.1], ...edge, [edge[20][0], -0.1]], 0.01), f);
-}
 
 /** 지붕 뒤쪽의 상어 지느러미 안테나 */
 function fin(k: Kit, out: Parts, z: number, kind: 'paint' | 'plastic'): void {
@@ -344,81 +337,186 @@ const hatch: Style = (k, out) => {
   fin(k, out, 1.22, 'paint');
 };
 
-/** G82 세대 M4 오마주: 세로로 긴 두 쪽 그릴, 근육질 펜더, 검은 지붕, 네 개의 머플러 */
+/** 겉면 좌표(줄 u, 칸 v)로 자리를 잡는 조각과 선. 둥근 모서리를 돌아도 면에 붙는다. 좌우 한 쌍. */
+function patch(c: Sculpt, out: Parts, [u0, u1]: Pt, [v0, v1]: Pt, lift: number, kind: Swatch): void {
+  const [nu, nv] = [Math.ceil((u1 - u0) * 7), Math.max(3, Math.ceil((v1 - v0) * 6))];
+  out.pair(() => {
+    const pts: THREE.Vector3[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+      const edge = i === 0 || i === nu || j === 0 || j === nv;
+      pts.push(c.lifted(THREE.MathUtils.lerp(u0, u1, i / nu), THREE.MathUtils.lerp(v0, v1, j / nv), edge ? -0.004 : lift));
+      if (i < nu && j < nv) { const a = i * (nv + 1) + j; idx.push(a, a + 1, a + nv + 1, a + 1, a + nv + 2, a + nv + 1); }
+    }
+    const g = new THREE.BufferGeometry().setFromPoints(pts);
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }, kind);
+}
+function trace(c: Sculpt, out: Parts, uv: Pt[], lift: number, a: number, b: number, kind: Swatch): void {
+  const path = uv.flatMap((q, i) => (i === 0 ? [q] : Array.from({ length: 8 }, (_, j): Pt => [0, 1].map((x) => THREE.MathUtils.lerp(uv[i - 1][x], q[x], (j + 1) / 8)) as Pt)));
+  out.pair(() => rod(path.map(([u, v]) => c.lifted(u, v, lift)), a, b, c.normal(...path[path.length >> 1]), 8, 3), kind);
+}
+/** 옆에서 본 모양대로 자른 판. x에서 바깥으로 thick만큼 두껍다. 좌우 한 쌍. */
+function blade(out: Parts, pts: Pt[], x: number, thick: number, kind: Swatch): void {
+  const outline = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(-z, y)));
+  out.pair(() => new THREE.ExtrudeGeometry(outline, { depth: thick, bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.005, bevelSegments: 2 }).rotateY(Math.PI / 2).translate(x, 0, 0), kind);
+}
+
+/** 앞 펜더에 누운 둥근 눈: 면을 따라 뚫고, 어두운 그릇 속에 렌즈와 네 점 등을 넣은 뒤 유리로 덮는다 */
+function roundEye(k: Kit, out: Parts, [x, y]: Pt, r: number): void {
+  const at = onFace(k, 'front', [x, y]);
+  const n = onFace(k, 'front', [x + 0.05, y]).sub(onFace(k, 'front', [x - 0.05, y])).cross(onFace(k, 'front', [x, y + 0.04]).sub(onFace(k, 'front', [x, y - 0.04]))).normalize();
+  if (n.z > 0) n.negate();
+  const e1 = V(1, 0, 0).addScaledVector(n, -n.x).normalize();
+  const e2 = n.clone().cross(e1);
+  const flat = (a: number, d: number): THREE.Vector3 => at.clone().addScaledVector(e1, Math.cos(a) * d).addScaledVector(e2, Math.sin(a) * d * 1.18);
+  // 겉면이 휘어 내려간 만큼 속도 따라 내려가야 밖으로 비어져 나오지 않는다
+  const sag = (a: number, d: number): number => { const q = flat(a, r); return Math.max(0, q.sub(onFace(k, 'front', [q.x, q.y])).dot(n)) * (d / r) ** 2; };
+  const spot = (a: number, d: number, deep: number): THREE.Vector3 => flat(a, d).addScaledVector(n, -deep - sag(a, d));
+  const N = 40;
+  const angle = (i: number): number => (i / N) * Math.PI * 2;
+  const edge = Array.from({ length: N }, (_, i): Pt => { const q = flat(angle(i), r); return [q.x, q.y]; });
+  k.p.view('front');
+  for (const q of [edge, mirror(edge)]) { k.p.line(shape(q, 0), 0.008, GAP); k.p.cut(shape(q, 0), '190,205,215', 0.08); }
+  const rings = (list: (Pt | null)[]): (() => THREE.BufferGeometry) => () => {
+    const pts = list.flatMap((q) => Array.from({ length: N + 1 }, (_, i) => (q ? spot(angle(i), ...q) : onFace(k, 'front', edge[i % N], -0.001))));
+    const idx: number[] = [];
+    for (let m = 0; m + 1 < list.length; m++) for (let i = 0; i < N; i++) { const o = m * (N + 1) + i; idx.push(o, o + 1, o + N + 1, o + 1, o + N + 2, o + N + 1); }
+    return facing(new THREE.BufferGeometry().setFromPoints(pts), idx, () => n);
+  };
+  out.pair(rings([null, [r * 0.97, 0.022], [r * 0.9, 0.03]]), 'gloss');
+  out.pair(rings([[r * 0.9, 0.03], [r * 0.86, 0.027], [r * 0.84, 0.034]]), 'chrome');
+  out.pair(rings([[r * 0.84, 0.034], [r * 0.7, 0.062], [r * 0.45, 0.075], [0.0001, 0.078]]), 'plastic');
+  out.pair(rings([[r * 0.44, 0.075], [r * 0.42, 0.04], [r * 0.38, 0.034], [r * 0.34, 0.038]]), 'gunmetal');
+  out.pair(rings([[r * 0.34, 0.038], [r * 0.28, 0.03], [r * 0.16, 0.024], [0.0001, 0.022]]), 'mirror');
+  for (const a of [0.25, 0.75, 1.25, 1.75]) out.pair(() => rod([-0.2, 0, 0.2].map((d) => spot(a * Math.PI + d, r * 0.62, 0.036)), 0.0085, 0.006, n, 8, 3), 'drl');
+}
+
+/** 992 세대 911 GT3 RS 오마주: 둥근 눈, 보닛의 두 콧구멍, 넓은 뒤 펜더, 백조 목 기둥에 매달린 큰 날개, 하나로 이어진 후미등 */
 const sports: Style = (k, out) => {
-  const { p } = k;
-  const BLACK: Finish = { c: '#0c0d0f', r: 0.22 };
-  shadeSide(k, ['side', 'front', 'rear']);
-  sill(k, 0.2);
+  const { p, spec } = k;
+  const c = k.carved!;
+  const BLACK: Finish = { c: '#101113', r: 0.5 };
+  const { arch, axles, wheelR } = spec.body;
+
+  // 바퀴집 안쪽 벽은 문턱 아래로 내려오지 않는다
+  const above = (g: THREE.BufferGeometry): THREE.BufferGeometry => { const q = g.attributes.position; for (let i = 0; i < q.count; i++) q.setY(i, Math.max(q.getY(i), 0.17)); return g; };
+  // 앞뒤 아래의 검은 면은 옆으로도 조금 돌아온다
+  sill(k, 0.235, BLACK);
+  // 옆: 바퀴집, 창, 문틈, 흡입구, 붉은 띠
   p.view('side');
-  p.gap([-0.7, 0.98], [-0.74, 0.7], [-0.62, 0.26], [0.42, 0.26], [0.54, 0.5], [0.58, 1.01]);
-  // 앞바퀴 뒤 통풍구
-  const gill: Pt[] = [[-0.9, 0.81], [-0.86, 0.8], [-0.97, 0.645], [-1.075, 0.655], [-1.05, 0.72]];
-  well(k, out, 'side', gill, { r: 0.012, deep: 0.05, shrink: 0 });
-  along(k, out, 'side', [[-1.04, 0.685], [-0.885, 0.775]], 0.006, 0.006, 0.009, 'gloss');
-  sideWindows(k, [[[-0.56, -0.7], [0.5, 0.52]], [[0.555, 0.575], [1.18, 1.42]]], 0.028);
-  p.fill(shape([[1.84, 0.1], [2.6, 0.1], [2.6, 0.285], [1.96, 0.285]], 0.02), BLACK);
+  p.fill(shape([[-2.5, 0.1], [-1.985, 0.1], [-2.0, 0.34], [-2.5, 0.38]], 0), BLACK);
+  p.fill(shape([[2.5, 0.1], [2.06, 0.1], [2.1, 0.3], [2.13, 0.44], [2.5, 0.44]], 0), BLACK);
+  p.fill(shape([[-0.66, 0.285], [0.74, 0.285], [0.74, 0.375], [-0.7, 0.375]], 0.004), { c: '#b3141c', r: 0.35 });
+  p.gap([-0.55, 0.89], [-0.68, 0.84], [-0.745, 0.72], [-0.74, 0.45], [-0.7, 0.245], [0.17, 0.235], [0.33, 0.33], [0.47, 0.54], [0.53, 0.72], [0.5, 0.9]);
+  const front: Pt[] = [[-0.53, 0.905], [-0.44, 0.985], [-0.3, 1.075], [-0.14, 1.145], [0.02, 1.182], [0.2, 1.193], [0.44, 1.178], [0.41, 0.91]];
+  const rear: Pt[] = [[0.455, 0.912], [0.485, 1.172], [0.68, 1.135], [0.9, 1.065], [1.06, 0.99], [1.09, 0.958], [1.05, 0.938], [0.85, 0.925]];
+  for (const q of [front, rear]) p.line(shape(q, 0.03), 0.046, { c: '#0b0c0d', r: 0.3 });
+  p.fill(shape([front[7], front[6], rear[1], rear[0]], 0), { c: '#0b0c0d', r: 0.3 });
+  for (const q of [front, rear]) p.cut(shape(q, 0.03), ...TINT);
+  for (const a of axles) {
+    p.cut(circle(a, wheelR, arch));
+    out.pair(() => {
+      const rim = (x: number): THREE.Vector3[] => Array.from({ length: 33 }, (_, i) => { const f = -0.45 + (i / 32) * (Math.PI + 0.9); return V(x, wheelR + Math.sin(f) * (arch + 0.01), a - Math.cos(f) * (arch + 0.01)); });
+      const idx = Array.from({ length: 32 }, (_, i) => [i, i + 1, i + 33, i + 1, i + 34, i + 33]).flat();
+      return facing(new THREE.BufferGeometry().setFromPoints([...rim(0.57), ...rim(0.93)]), idx, (v) => V(0, wheelR - v.y, a - v.z));
+    }, 'under');
+    out.pair(() => above(new THREE.CircleGeometry(arch + 0.01, 32).rotateY(Math.PI / 2).translate(0.57, wheelR, a)), 'under');
+    out.pair(() => rod(Array.from({ length: 33 }, (_, i) => {
+      const f = -0.45 + (i / 32) * (Math.PI + 0.9);
+      const q = onFace(k, 'side', [a - Math.cos(f) * (arch + 0.004), Math.max(0.17, wheelR + Math.sin(f) * (arch + 0.004))], 0.004);
+      return q;
+    }), 0.012, 0.011, V(1, 0, 0), 8, 2.6), 'paint');
+  }
+  well(k, out, 'side', [[0.71, 0.795], [0.85, 0.82], [0.885, 0.785], [0.8, 0.66], [0.745, 0.565], [0.69, 0.55], [0.665, 0.59]], { r: 0.03, deep: 0.09, shrink: 0.1, wall: 'plastic', floor: 'under', edge: 'plastic' });
+  // 띠 위의 글자. 양쪽에서 바로 읽히도록 따로 쓴다
+  const letters: Pt[][] = [
+    [[0.8, 0.82], [0.62, 1], [0.2, 1], [0, 0.8], [0, 0.2], [0.2, 0], [0.62, 0], [0.8, 0.18]],
+    [[1.1, 0], [1.1, 1], [1.7, 1], [1.88, 0.85], [1.88, 0.62], [1.7, 0.48], [1.1, 0.48]], [[1.5, 0.48], [1.92, 0]],
+    [[2.2, 1], [2.2, 0.2], [2.4, 0], [2.8, 0], [3, 0.2], [3, 1]], [[3.35, 0], [3.35, 1]],
+    [[3.7, 1], [4.45, 1], [3.7, 0], [4.5, 0]],
+  ];
+  for (const f of [1, -1]) for (const line of letters) {
+    const path = line.flatMap((q, i): Pt[] => (i === 0 ? [q] : [0.25, 0.5, 0.75, 1].map((t): Pt => [THREE.MathUtils.lerp(line[i - 1][0], q[0], t), THREE.MathUtils.lerp(line[i - 1][1], q[1], t)])));
+    out.add(rod(path.map(([a, b]) => { const q = onFace(k, 'side', [0.02 - f * ((a - 2.25) * 0.155 + (b - 0.5) * 0.05), 0.26 + b * 0.14], -0.001); return V(q.x * f, q.y, q.z); }), 0.0095, 0.003, V(f, 0, 0), 6, 3), 'white');
+  }
+
+  // 위: 앞유리, 뒷유리, 엔진 덮개, 콧구멍
   p.view('top');
-  // 조개껍데기처럼 넓은 보닛
-  p.gap([-0.78, 0], [-0.8, 0.66], [-1.2, 0.74], [-1.9, 0.7], [-2.14, 0.5], [-2.2, 0]);
-  p.gap([1.86, 0], [1.88, 0.6], [2.4, 0.66]);
-  p.fill(shape([[-0.82, -0.1], [-0.82, 0.6], [-0.68, 0.6], [-0.68, -0.1]], 0.01), PLASTIC);
-  roofPanel(k, 1.3, 1.27, 0.9, { c: '#121316', r: 0.24 });
-  endGlass(k, 0, 1.07, 1.335, 0.93, 'top');
-  endGlass(k, 1, 1.08, 1.31, 0.84, 'top');
-  // 앞: 번호판을 물고 바닥까지 내려오는 두 쪽 그릴
+  const screen: Pt[] = [[-0.885, -0.1], [-0.88, 0.2], [-0.84, 0.4], [-0.75, 0.56], [-0.63, 0.648], [-0.5, 0.625], [-0.33, 0.575], [-0.2, 0.525], [-0.16, 0.44], [-0.185, 0.2], [-0.19, -0.1]];
+  const rearGlass: Pt[] = [[0.82, -0.1], [0.83, 0.3], [0.88, 0.43], [1.0, 0.455], [1.2, 0.435], [1.42, 0.38], [1.46, 0.3], [1.47, -0.1]];
+  for (const q of [screen, rearGlass]) { p.line(shape(q, 0.03), 0.04, { c: '#0b0c0d', r: 0.3 }); p.cut(shape(q, 0.03), ...TINT); }
+  p.fill(shape([[1.48, -0.1], [1.48, 0.38], [1.84, 0.36], [1.9, 0.28], [1.92, -0.1]], 0.03), BLACK);
+  for (let x = 0.04; x < 0.36; x += 0.045) p.line(curve([[1.52, x], [1.86, x * 0.9]]), 0.016, { c: '#020203', r: 0.8, h: 0.1 });
+  const nostril: Pt[] = [[-1.66, 0.09], [-1.6, 0.345], [-1.42, 0.385], [-1.2, 0.12], [-1.2, 0.09]];
+  well(k, out, 'top', nostril, { r: 0.015, deep: 0.1, shrink: 0.05, wall: 'plastic', floor: 'under', edge: 'plastic' });
+  out.pair(() => rod([[-1.68, 0.004], [-1.55, -0.022], [-1.35, -0.022], [-1.17, 0.002]].map(([z, d]) => onFace(k, 'top', [z, 0.08], d)), 0.012, 0.011, undefined, 8, 3), 'plastic');
+  for (const t of [0.35, 0.65]) out.pair(() => rod([0, 1].map((e) => onFace(k, 'top', [THREE.MathUtils.lerp(-1.62, -1.26, t) + e * 0.02, e ? 0.36 - t * 0.12 : 0.1], 0.03)), 0.03, 0.004, V(0, 1, 0.8).normalize(), 8, 3), 'plastic');
+  // 보닛 틈, 펜더 위 통풍구, 뒤 범퍼 틈
+  trace(c, out, [[7, 7.2], [5, 7.2], [3, 7.15], [2, 7.15], [1, 7.25], [0, 7.35]], -0.001, 0.004, 0.003, 'under');
+  trace(c, out, [[14.2, 4.25], [15.5, 4.25], [18.1, 4.25]], -0.001, 0.004, 0.003, 'under');
+  patch(c, out, [5.7, 6.95], [4.7, 5.8], 0.004, 'plastic');
+  for (const u of [5.95, 6.25, 6.55, 6.8]) trace(c, out, [[u, 4.8], [u - 0.1, 5.7]], 0.01, 0.02, 0.004, 'gloss');
+
+  // 앞: 둥근 눈 속에 렌즈와 네 점 등
+  roundEye(k, out, EYE, 0.128);
+  // 넓은 흡입구와 양옆 검은 면, 그 위의 가는 주간등
   p.view('front');
-  const lobe: Pt[] = [[0.05, 0.635], [0.27, 0.655], [0.35, 0.61], [0.36, 0.5], [0.3, 0.255], [0.05, 0.245]];
-  const hole: Pt[] = [[0.335, 0.345], [0.64, 0.335], [0.66, 0.29], [0.6, 0.2], [0.32, 0.2]];
-  // 그릴: 뚫린 구멍 속에 가로 살이 두 겹씩 놓인다
-  well(k, out, 'front', lobe, { r: 0.045, deep: 0.15, shrink: 0.04, floor: 'under' });
-  const right: Pt[] = [[0.3, 0.255], [0.36, 0.5], [0.35, 0.61], [0.27, 0.655]];
-  for (let y = 0.29; y < 0.63; y += 0.055) {
-    const i = right.findIndex((q) => q[1] > y);
-    const x = THREE.MathUtils.mapLinear(y, right[i - 1][1], right[i][1], right[i - 1][0], right[i][0]);
-    for (const [d, dy] of [[0.035, 0], [0.05, 0.016]]) along(k, out, 'front', [[0.055, y + dy], [x - 0.004, y + dy]], d, 0.02, 0.004, 'gloss');
-  }
-  well(k, out, 'front', hole, { deep: 0.13, shrink: 0.02 });
-  mesh3d(k, out, 'front', hole, 0.024, 1, 0.045);
-  // 투명한 덮개 속에 렌즈와 꺾인 주간등이 든 얇은 눈
-  well(k, out, 'front', [[0.44, 0.575], [0.6, 0.545], [0.82, 0.565], [0.87, 0.69], [0.72, 0.69], [0.5, 0.625]], { r: 0.014, deep: 0.075, shrink: 0.03, wall: 'plastic', floor: 'gloss', edge: 'gloss', glass: ['190,205,215', 0.1] });
-  for (const [x, y] of [[0.625, 0.612], [0.775, 0.632]]) projector(k, out, x, y, 0.023, 0.04);
-  along(k, out, 'front', [[0.55, 0.608], [0.575, 0.57], [0.655, 0.57], [0.69, 0.602]], 0.02, 0.007, 0.007, 'drl');
-  along(k, out, 'front', [[0.71, 0.602], [0.735, 0.578], [0.81, 0.584], [0.838, 0.664]], 0.02, 0.007, 0.007, 'drl');
-  well(k, out, 'front', [[0.84, 0.44], [0.872, 0.42], [0.868, 0.22], [0.83, 0.21]], { r: 0.01, deep: 0.05 });
-  p.view('front').fill(circle(0, 0.555, 0.012), PLASTIC);
-  plate3d(k, out, 'front', 0.42, 0.5, 0.11);
-  // 뒤
+  p.fill(shape([[-0.8, 0.1], [0.8, 0.1], [0.755, 0.33], [0.72, 0.375], [0.45, 0.4], [0.3, 0.375], [-0.3, 0.375], [-0.45, 0.4], [-0.72, 0.375], [-0.755, 0.33]], 0.01), BLACK);
+  const mouth: Pt[] = [[-0.46, 0.215], [0.46, 0.215], [0.43, 0.345], [-0.43, 0.345]];
+  well(k, out, 'front', mouth, { r: 0.02, deep: 0.16, shrink: 0.03, floor: 'under', edge: 'plastic', single: true });
+  mesh3d(k, out, 'front', mouth, 0.02, 1, 0.07, true);
+  for (const f of [1, -1]) p.view('front').fill(shape(([[0.52, 0.225], [0.705, 0.235], [0.69, 0.33], [0.54, 0.345]] as Pt[]).map(([x, y]): Pt => [x * f, y]), 0.015), { c: '#020203', r: 0.9 });
+  for (const y of [0.262, 0.302]) along(k, out, 'front', [[0.535, y], [0.69, y + 0.004]], 0, 0.012, 0.004, 'plastic');
+  along(k, out, 'front', [[0.5, 0.398], [0.735, 0.383]], 0, 0.008, 0.009, 'drl');
+  p.view('front').fill(circle(0, 0.555, 0.03), CHROME);
+  p.fill(circle(0, 0.555, 0.025), { c: '#15161a', r: 0.3 });
+  p.text('C', 0, 0.555, 0.036, CHROME, '700', true);
+
+  // 뒤: 이어진 빛줄기, 검은 범퍼, 가운데 두 머플러
+  patch(c, out, [14.75, 18.1], [4.72, 5.2], 0.005, 'plastic');
+  patch(c, out, [14.7, 16.5], [4.5, 4.76], 0.005, 'gloss');
+  trace(c, out, [[14.85, 5.05], [16, 5.06], [18.05, 5.08]], 0.009, 0.009, 0.007, 'tail');
+  trace(c, out, [[14.95, 4.64], [15.6, 4.64], [16.3, 4.66]], 0.008, 0.005, 0.005, 'red');
+  for (let u = 16.4; u < 18; u += 0.16) trace(c, out, [[u, 4.76], [u, 4.98]], 0.008, 0.005, 0.004, 'under');
   p.view('rear');
-  p.gap([-0.69, 1.0], [-0.67, 0.78], [-0.56, 0.62], [-0.44, 0.585], [0.44, 0.585], [0.56, 0.62], [0.67, 0.78], [0.69, 1.0]);
-  p.fill(shape([[-0.7, 0.1], [0.7, 0.1], [0.69, 0.32], [0.62, 0.385], [-0.62, 0.385], [-0.69, 0.32]], 0.02), BLACK);
-  for (const f of [1, -1]) {
-    const m = (q: Pt[]): Pt[] => (f > 0 ? q : mirror(q));
-    p.fill(shape(m([[0.66, 0.12], [0.98, 0.12], [0.98, 0.285], [0.66, 0.25]]), 0.01), BLACK);
-    p.fill(shape(m([[0.835, 0.3], [0.855, 0.3], [0.86, 0.54], [0.845, 0.52]]), 0.004), { c: '#5e0a09', r: 0.1, glow: 0.05 });
-  }
-  p.text('CRUIZ', 0, 0.875, 0.05, BLACK);
-  // 안쪽으로 길게 뻗는 ㄴ자 후미등: 붉은 덮개 속에 빛나는 막대
-  well(k, out, 'rear', [[0.37, 0.825], [0.62, 0.875], [0.86, 0.905], [0.88, 0.8], [0.84, 0.75], [0.62, 0.765], [0.5, 0.79]], { r: 0.014, deep: 0.06, shrink: 0.03, floor: 'gloss', edge: 'gloss', glass: ['60,4,5', 0.3] });
-  along(k, out, 'rear', [[0.45, 0.808], [0.62, 0.792], [0.7, 0.776], [0.822, 0.78], [0.848, 0.88]], 0.018, 0.009, 0.011, 'tail');
-  along(k, out, 'rear', [[0.64, 0.82], [0.72, 0.806], [0.8, 0.81], [0.82, 0.875]], 0.045, 0.004, 0.004, 'red');
-  plate3d(k, out, 'rear', 0.735, 0.5, 0.11);
-  // 머플러가 놓이는 깊은 홈
-  well(k, out, 'rear', [[-0.56, 0.175], [0.56, 0.175], [0.56, 0.345], [-0.56, 0.345]], { r: 0.03, deep: 0.17, shrink: 0.04, floor: 'under', edge: 'gloss', wall: 'plastic', single: true });
-  calipers(k, out, 'caliper');
-  // 디퓨저 날개, 굵은 머플러 네 개, 앞 스플리터, 트렁크 끝 스포일러
-  for (const x of [0.2, 0.575]) out.pair(() => block(0.014, 0.15, 0.18, 0.005).translate(x, 0.255, 2.2), 'plastic');
-  for (const x of [0.33, 0.45]) for (const f of [1, -1]) pipe(out, x * f, 0.245, x < 0.4 ? 2.325 : 2.3, 0.052);
-  const split = both(outline(k, 0.22, -1, 0.1, 0));
-  out.add(rod(split.map((v) => V(v.x, 0.175, v.z)), 0.055, 0.01, undefined, 10), 'plastic');
-  const wing = Array.from({ length: 17 }, (_, i) => { const x = -0.72 + (1.44 * i) / 16; return V(x, 1.044 - 0.03 * (x / 0.72) ** 4, 2.28 - 0.08 * (x / 0.72) ** 2); });
-  out.add(rod(wing, 0.06, 0.012, V(0, 1, 0.35).normalize(), 12), 'plastic');
-  out.pair(() => rod([V(0.9, 0.18, -1.12), V(0.94, 0.18, -0.2), V(0.92, 0.18, 0.9)], 0.05, 0.02, undefined, 10, 3), 'plastic');
-  handles(k, out, 0.855, [0.38], 'paint');
-  mirrors(k, out, -0.5, 'plastic', 1);
-  wipers(k, out, 1.09, 0.58);
-  fin(k, out, 0.95, 'plastic');
+  p.text('CRUIZ', 0, 0.64, 0.045, { c: '#a3141b', r: 0.35 });
+  p.fill(shape([[-0.8, 0.1], [0.8, 0.1], [0.74, 0.3], [0.68, 0.44], [0.36, 0.47], [0.33, 0.575], [-0.33, 0.575], [-0.36, 0.47], [-0.68, 0.44], [-0.74, 0.3]], 0.02), BLACK);
+  along(k, out, 'rear', [[0.44, 0.405], [0.66, 0.39]], -0.002, 0.014, 0.008, 'red');
+  plate3d(k, out, 'rear', 0.5, 0.5, 0.11);
+  well(k, out, 'rear', [[-0.2, 0.225], [0.2, 0.225], [0.17, 0.375], [-0.17, 0.375]], { r: 0.03, deep: 0.16, shrink: 0.04, floor: 'under', edge: 'gloss', wall: 'plastic', single: true });
+  for (const x of [-0.068, 0.068]) pipe(out, x, 0.3, 2.285, 0.054);
+  for (const x of [0.3, 0.43, 0.56]) blade(out, [[1.98, 0.2], [2.24 - x * 0.18, 0.15], [2.27 - x * 0.18, 0.3], [2.05, 0.3]], x, 0.006, 'plastic');
+
+  // 바퀴 앞뒤의 검은 날과 옆치마, 앞 스플리터
+  blade(out, [[-0.88, 0.16], [-0.68, 0.16], [-0.73, 0.4], [-0.79, 0.56], [-0.9, 0.57], [-0.86, 0.4]], 0.895, 0.045, 'plastic');
+  blade(out, [[-1.86, 0.15], [-1.655, 0.15], [-1.665, 0.45], [-1.63, 0.57], [-1.72, 0.55], [-1.77, 0.4]], 0.85, 0.055, 'plastic');
+  blade(out, [[1.575, 0.17], [1.72, 0.17], [1.76, 0.4], [1.68, 0.6], [1.52, 0.62], [1.59, 0.46]], 0.895, 0.045, 'plastic');
+  out.pair(() => rod([V(0.9, 0.165, -0.86), V(0.925, 0.165, -0.3), V(0.925, 0.165, 0.5), V(0.9, 0.165, 0.8)], 0.05, 0.016, undefined, 10, 3), 'plastic');
+  out.add(rod(both(outline(k, 0.17, -1, 0.05, 0)).map((v) => V(v.x, 0.148, v.z)), 0.06, 0.009, undefined, 10), 'plastic');
+  calipers(k, out, 'yellow');
+
+  // 트렁크 끝의 오리 꼬리, 지붕 핀
+  const tail = Array.from({ length: 13 }, (_, i) => c.lifted(15 + (i / 12) * 3, 6.95, 0.012 - 0.045 * (1 - i / 12) ** 3));
+  out.add(rod(both([...tail].reverse()), 0.085, 0.015, V(0, 1, -0.12).normalize(), 12), 'paint');
+  out.pair(() => rod([[0.36, 0], [0.42, 0.02], [0.7, 0.03], [0.8, 0.028], [0.83, 0]].map(([z, h]) => onFace(k, 'top', [z, 0.46], -h * 0.7)), 0.008, 0.026, undefined, 8, 3), 'plastic');
+  // 큰 날개: 두 장의 날, 끝판, 위에서 매다는 기둥
+  const spar = (z: number, y: number, chord: number, thick: number, tilt: number): void => {
+    out.add(rod(Array.from({ length: 13 }, (_, i) => { const x = -0.9 + 0.15 * i; return V(x, y - 0.012 * (1 - (x / 0.9) ** 2), z); }), chord, thick, V(0, 1, -tilt).normalize(), 16), 'plastic');
+  };
+  spar(1.93, 1.235, 0.17, 0.018, 0.1);
+  spar(2.13, 1.292, 0.075, 0.009, 0.32);
+  blade(out, [[1.73, 1.16], [1.95, 1.145], [2.08, 1.17], [2.235, 1.29], [2.235, 1.34], [2.0, 1.325], [1.75, 1.285]], 0.9, 0.012, 'plastic');
+  out.pair(() => rod([V(0.34, 0.9, 1.72), V(0.34, 1.05, 1.67), V(0.34, 1.2, 1.67), V(0.34, 1.285, 1.74), V(0.34, 1.29, 1.85), V(0.34, 1.25, 1.95)], 0.042, 0.009, V(1, 0, 0), 10, 4), 'plastic');
+  out.pair(() => rod([V(0.34, 0.9, 1.86), V(0.34, 1.05, 1.76), V(0.34, 1.18, 1.7)], 0.02, 0.008, V(1, 0, 0), 8, 4), 'plastic');
+
+  handles(k, out, 0.71, [0.36], 'paint');
+  mirrors(k, out, -0.42, 'paint', 0.88);
+  wipers(k, out, 0.93, 0.5);
 };
+
 
 const suv: Style = (k, out) => {
   const { p, s } = k;
@@ -561,13 +659,14 @@ function lookup(g: THREE.BufferGeometry): Lookup {
   const p = g.attributes.position;
   const at = (i: number): THREE.Vector3 => new THREE.Vector3().fromBufferAttribute(p, g.index!.getX(i));
   const CELL = 0.04;
-  const grid = (axis: 'x' | 'z'): Map<string, number[]> => {
+  const grid = (axis: 'x' | 'y' | 'z'): Map<string, number[]> => {
     const cells = new Map<string, number[]>();
     const u = axis === 'z' ? 'x' : 'z';
+    const w = axis === 'y' ? 'x' : 'y';
     for (let t = 0; t < g.index!.count; t += 3) {
       const [a, b, c] = [at(t), at(t + 1), at(t + 2)];
-      const lo = [Math.min(a[u], b[u], c[u]), Math.min(a.y, b.y, c.y)].map((v) => Math.floor(v / CELL));
-      const hi = [Math.max(a[u], b[u], c[u]), Math.max(a.y, b.y, c.y)].map((v) => Math.floor(v / CELL));
+      const lo = [Math.min(a[u], b[u], c[u]), Math.min(a[w], b[w], c[w])].map((v) => Math.floor(v / CELL));
+      const hi = [Math.max(a[u], b[u], c[u]), Math.max(a[w], b[w], c[w])].map((v) => Math.floor(v / CELL));
       for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) {
         const key = `${i},${j}`;
         const list = cells.get(key);
@@ -576,11 +675,11 @@ function lookup(g: THREE.BufferGeometry): Lookup {
     }
     return cells;
   };
-  const grids: { x?: Map<string, number[]>; z?: Map<string, number[]> } = {};
+  const grids: Partial<Record<'x' | 'y' | 'z', Map<string, number[]>>> = {};
   const line = new THREE.Ray();
   const hit = new THREE.Vector3();
   return (from, dir) => {
-    const axis = Math.abs(dir.z) === 1 ? 'z' : Math.abs(dir.x) === 1 ? 'x' : null;
+    const axis = Math.abs(dir.z) === 1 ? 'z' : Math.abs(dir.x) === 1 ? 'x' : Math.abs(dir.y) === 1 ? 'y' : null;
     if (!axis) {
       ray.set(from, dir);
       const h = ray.intersectObject(mesh)[0];
@@ -590,7 +689,7 @@ function lookup(g: THREE.BufferGeometry): Lookup {
     line.set(from, dir);
     let best = Infinity;
     const found = { at: V(0, 0, 0), n: V(0, 1, 0) };
-    for (const t of cells.get(`${Math.floor((axis === 'z' ? from.x : from.z) / CELL)},${Math.floor(from.y / CELL)}`) ?? []) {
+    for (const t of cells.get(`${Math.floor((axis === 'z' ? from.x : from.z) / CELL)},${Math.floor((axis === 'y' ? from.x : from.y) / CELL)}`) ?? []) {
       const [a, b, c] = [at(t), at(t + 1), at(t + 2)];
       if (!line.intersectTriangle(a, b, c, false, hit)) continue;
       const d = hit.distanceTo(from);
@@ -603,10 +702,11 @@ function lookup(g: THREE.BufferGeometry): Lookup {
   };
 }
 
-type Face = 'front' | 'rear' | 'side';
-/** 앞·뒤·옆에서 본 좌표 [가로, 높이]를 차체 면 위의 점으로 옮긴다. deep만큼 안으로 들어간다. */
+type Face = 'front' | 'rear' | 'side' | 'top';
+/** 앞·뒤·옆에서 본 좌표 [가로, 높이], 위에서 본 좌표 [z, x]를 차체 면 위의 점으로 옮긴다. deep만큼 안으로 들어간다. */
 function onFace(k: Kit, face: Face, [u, y]: Pt, deep = 0): THREE.Vector3 {
   if (face === 'side') return k.hits(V(5, y, u), V(-1, 0, 0)).at.add(V(-deep, 0, 0));
+  if (face === 'top') return k.hits(V(y, 5, u), V(0, -1, 0)).at.add(V(0, -deep, 0));
   const e = face === 'front' ? 1 : -1;
   return k.hits(V(u, y, -5 * e), V(0, 0, e)).at.add(V(0, 0, deep * e));
 }
@@ -634,7 +734,7 @@ function outlineOf(pts: Pt[], r: number, gap = 0.02): Pt[] {
 function well(k: Kit, out: Parts, face: Face, pts: Pt[], o: { r?: number; deep: number; shrink?: number; wall?: Swatch; floor?: Swatch; glass?: readonly [string, number]; edge?: Swatch; single?: boolean }): void {
   const ring = outlineOf(pts, o.r ?? 0.02);
   k.p.view(face);
-  for (const q of face === 'side' || o.single ? [ring] : [ring, mirror(ring)]) k.p.cut(shape(q, 0), o.glass?.[0], o.glass?.[1]);
+  for (const q of face === 'side' || face === 'top' || o.single ? [ring] : [ring, mirror(ring)]) k.p.cut(shape(q, 0), o.glass?.[0], o.glass?.[1]);
   const mid: Pt = [0, 1].map((x) => ring.reduce((a, q) => a + q[x], 0) / ring.length) as Pt;
   const n = ring.length;
   const add = (g: () => THREE.BufferGeometry, s: Swatch): void => void (o.single ? out.add(g(), s) : out.pair(g, s));
@@ -642,8 +742,8 @@ function well(k: Kit, out: Parts, face: Face, pts: Pt[], o: { r?: number; deep: 
     const at = (i: number, d: number, s: number): THREE.Vector3 => {
       const q = ring[i % n];
       const v = onFace(k, face, q, d);
-      if (face === 'side') v.z += (mid[0] - q[0]) * s; else v.x += (mid[0] - q[0]) * s;
-      v.y += (mid[1] - q[1]) * s;
+      if (face === 'side' || face === 'top') v.z += (mid[0] - q[0]) * s; else v.x += (mid[0] - q[0]) * s;
+      if (face === 'top') v.x += (mid[1] - q[1]) * s; else v.y += (mid[1] - q[1]) * s;
       return v;
     };
     const g = new THREE.BufferGeometry().setFromPoints([...Array.from({ length: n + 1 }, (_, i) => at(i, d0, k0)), ...Array.from({ length: n + 1 }, (_, i) => at(i, d1, k1))]);
@@ -735,13 +835,22 @@ function seats(k: Kit): THREE.BufferGeometry {
   const w = (s.b.width / 2) * s.c.width - 0.08;
   const z0 = spec.cabin.line[0][0];
   const eye = spec.width * 0.2;
-  const y = s.belt(spec.seatZ);
+  const y = s.belt(spec.seatZ) - (k.carved ? 0.075 : 0);
   out.add(block(w * 2, 0.2, spec.seatZ - 0.66 - z0 - 0.1, 0.05, 4).translate(0, y - 0.09, (z0 + 0.1 + spec.seatZ - 0.66) / 2), 'plastic');
   out.add(new THREE.TorusGeometry(0.175, 0.015, 10, 32).rotateX(-0.45).translate(-eye, y + 0.02, spec.seatZ - 0.5), 'plastic');
   for (const x of [-eye, eye]) {
     out.add(block(0.5, 0.62, 0.13, 0.06, 4).rotateX(-0.2).translate(x, y - 0.12, spec.seatZ + 0.34), 'seat');
     out.add(block(0.27, 0.19, 0.1, 0.045, 4).rotateX(-0.15).translate(x, y + 0.27, spec.seatZ + 0.42), 'seat');
     out.add(block(0.5, 0.16, 0.5, 0.06, 4).translate(x, y - 0.44, spec.seatZ + 0.05), 'seat');
+  }
+  if (k.carved) {
+    // 뒷자리 대신 롤케이지
+    const top = (z: number): number => s.roof(z) - 0.07;
+    const z = spec.seatZ + 0.52;
+    out.add(rod([V(-0.56, y - 0.2, z), V(-0.5, top(z) - 0.2, z), V(-0.38, top(z) - 0.05, z), V(0.38, top(z) - 0.05, z), V(0.5, top(z) - 0.2, z), V(0.56, y - 0.2, z)], 0.02), 'rim');
+    out.pair(() => rod([V(0.38, top(z) - 0.05, z), V(0.44, y - 0.1, z + 0.62)], 0.02), 'rim');
+    out.add(rod([V(-0.55, y - 0.1, z), V(0.38, top(z) - 0.05, z)], 0.018), 'rim');
+    return out.build();
   }
   const back = spec.seatZ + 0.88;
   out.add(block(w * 1.75, 0.55, 0.15, 0.06, 4).rotateX(-0.3).translate(0, y - 0.16, back), 'seat');
@@ -760,15 +869,9 @@ function calipers(k: Kit, out: Parts, kind: Swatch): void {
   });
 }
 
-export interface Exterior { body: THREE.BufferGeometry; wheel: THREE.BufferGeometry; materials: ReturnType<Paint['material']>; inside?: { hull: THREE.BufferGeometry; glass: THREE.BufferGeometry; seats: THREE.BufferGeometry }; shell: Shell; lampY: number }
-
-export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior {
-  const s = new Shell(spec.body, spec.cabin);
+/** 비율로 만드는 차체와 그 위에 얹는 캐빈 */
+function loftSheets(s: Loft, spec: CarSpec, parts: Parts, lens: Parts): void {
   const { b } = s;
-  const paint: Finish = { c: spec.color, r: spec.metal ? 0.34 : 0.3, m: spec.metal };
-  const p = new Paint(spec.length + 0.1, spec.width + 0.12, s.height + 0.03, paint, spec.upper ? { c: spec.upper, r: 0.3 } : paint);
-  const parts = new Parts(p);
-
   // 차체 격자: 양 끝은 촘촘하게, 바퀴집 둘레는 원을 따라 나눈다
   const [ends, sides, step] = spec.clear ? [32, 32, 0.05] : [20, 18, 0.06];
   const zs = new Set<number>();
@@ -793,7 +896,6 @@ export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior 
     const wrap = 1 - (1 - Math.min(u, 1) ** s.c.bend) ** (1 / s.c.bend);
     return u < 0.94 && c.z > c0 + s.c.bow[0] * wrap + 0.13 && c.z < c1 - s.c.bow[1] * wrap - 0.13;
   };
-  const lens = new Parts(p);
   const bodyView = (n: THREE.Vector3, c: THREE.Vector3): View | 'under' | null => {
     if (n.y < -0.55) return 'under';
     // 캐빈에 덮이는 윗면은 만들지 않는다. 운전석에서 발밑이 보여야 한다.
@@ -820,6 +922,52 @@ export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior 
     lens.sheet(cab, cabinView);
     lens.sheet(rows, (n, c) => { const v = bodyView(n, c); return v === 'front' || v === 'rear' ? v : null; });
   }
+}
+
+/** 둥근 눈의 자리 [x, y] */
+const EYE: Pt = [0.695, 0.7];
+
+/** 점을 놓아 빚은 겉면. 바퀴집은 옆그림에서 동그랗게 뚫는다. */
+function carvedSheets(c: Sculpt, b: Frame, parts: Parts, lens: Parts): void {
+  const [nu, nv] = [c.rows * 7, c.cols * 6];
+  const rows: THREE.Vector3[][] = [];
+  const normals: THREE.Vector3[] = [];
+  const flip = V(-1, 1, 1);
+  const pillar = spline([[-0.66, 0.662], [-0.5, 0.65], [-0.33, 0.597], [-0.16, 0.548], [0.2, 0.545], [0.75, 0.53], [1, 0.54], [1.3, 0.52]]);
+  for (let i = 0; i <= nu; i++) {
+    const u = (i / nu) * c.rows;
+    const right = Array.from({ length: nv + 1 }, (_, j) => c.at(u, (j / nv) * c.cols));
+    const n = right.map((_, j) => c.normal(u, (j / nv) * c.cols));
+    rows.push([V(0, right[0].y, right[0].z), right[0].clone(), ...right, ...right.slice(0, -1).reverse().map((q) => q.clone().multiply(flip))]);
+    normals.push(V(0, -1, 0), V(0, -1, 0), ...n, ...n.slice(0, -1).reverse().map((q) => q.clone().multiply(flip)));
+  }
+  const view = (n: THREE.Vector3, q: THREE.Vector3): View | 'under' | null => {
+    if (n.y < -0.55) return b.axles.some((a) => Math.abs(q.z - a) < b.arch) ? null : 'under';
+    const end = q.z < -1.4 ? -n.z : q.z > 1.62 ? n.z : 0;
+    // 누운 눈 둘레는 기울어도 앞그림을 쓴다
+    const eye = q.z < -1.45 && Math.hypot(Math.abs(q.x) - EYE[0], q.y - EYE[1]) < 0.2;
+    if (end > (eye ? 0.02 : 0.32) && (eye || n.y < (n.z < 0 ? 0.9 : 0.8))) return n.z < 0 ? 'front' : 'rear';
+    // 지붕에서는 기둥 한가운데를 경계로 삼아, 옆 창과 앞뒤 유리가 각자 제 그림 안에 온전히 든다
+    if (q.y > 0.94 && q.z > -0.7 && q.z < 1.3) return Math.abs(q.x) > pillar(q.z) ? 'side' : 'top';
+    return Math.abs(n.x) > 0.5 ? 'side' : n.y > 0.2 ? 'top' : 'under';
+  };
+  parts.sheet(rows, view, normals);
+  lens.sheet(rows, (n, q) => { const v = view(n, q); return v === 'under' || v === 'rear' ? null : v; }, normals);
+}
+
+export interface Exterior { body: THREE.BufferGeometry; wheel: THREE.BufferGeometry; materials: ReturnType<Paint['material']>; inside?: { hull: THREE.BufferGeometry; glass: THREE.BufferGeometry; seats: THREE.BufferGeometry }; shell: Shell; lampY: number }
+
+export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior {
+  const carved = 'rows' in spec.body ? new Sculpt(spec.body.rows) : undefined;
+  const s = 'rows' in spec.body ? new Shell(spec.body, spec.cabin) : new Loft(spec.body, spec.cabin);
+  const { b } = s;
+  const paint: Finish = { c: spec.color, r: spec.metal ? 0.34 : 0.3, m: spec.metal };
+  const p = new Paint(spec.length + 0.1, spec.width + 0.12, s.height + 0.03, paint, spec.upper ? { c: spec.upper, r: 0.3 } : paint);
+  const parts = new Parts(p);
+
+  const lens = new Parts(p);
+  if (carved) carvedSheets(carved, b, parts, lens);
+  else loftSheets(s as Loft, spec, parts, lens);
 
   // 바퀴 사이를 막는 어두운 하부
   const inner = b.width - spec.wheel.width * 2 - 0.16;
@@ -829,9 +977,9 @@ export function buildExterior(spec: CarSpec, glow: { value: number }): Exterior 
   // 곡면 위의 점을 찾는 도구. 등화류와 몰딩이 면에 앉는 자리를 정한다.
   const hull = parts.build();
   const hits = lookup(hull);
-  const kit: Kit = { p, s, spec, body: paint, hits };
+  const kit: Kit = { p, s, spec, body: paint, hits, carved };
   STYLES[spec.id](kit, parts);
-  const lampY = { classic: 0.68, hatch: 0.72, sports: 0.64, suv: 0.95, van: 0.74 }[spec.id];
+  const lampY = { classic: 0.68, hatch: 0.72, sports: 0.7, suv: 0.95, van: 0.74 }[spec.id];
 
   const wheel = new Parts(p);
   buildWheel(wheel, spec.wheel.r, spec.wheel.width, spec.wheel.rim, spec.wheel.style);

@@ -8,6 +8,7 @@ import { cityGround, cliffAt, inCity, inTunnel, lateralOf, railAt, riverAt, ROAD
 import { buildPlants, type Plant, type PlantKind } from './plants';
 import { reflect } from './light';
 import { mulberry32, noise2 } from './random';
+import { castShade, commitShade, openAt, openShade, slotStart } from './shade';
 import { advance, type Steps } from './steps';
 import { buildRocks, CLIFF_SIZE, setRocksLevel, type RockItem, type RockKind } from './rocks';
 import { waterMaterial } from './water';
@@ -71,6 +72,7 @@ function* buildTerrain(z0: number, laterals = LATERALS, step = ROAD_STEP): Gener
   const deep = new Uint8Array(count); // 바다에 완전히 잠겨 보이지 않는 곳
   const index: number[] = [];
   const n = new THREE.Vector3();
+  const start = slotStart(Math.round(-z0 / CHUNK_LENGTH));
   for (let r = 0; r <= ROWS; r++) {
     yield;
     const s = r * step;
@@ -89,7 +91,7 @@ function* buildTerrain(z0: number, laterals = LATERALS, step = ROAD_STEP): Gener
       pos.set([x, Math.abs(lat) < 1 ? y - 0.1 : y, z], i * 3);
       nor.set([n.x, n.y, n.z], i * 3);
       uv.set([x, z - z0], i * 2);
-      road.set([lat, s], i * 2);
+      road.set([lat, start + s], i * 2);
       deep[i] = lat > 0 && y < water - 3.5 ? 1 : 0;
       const d = Math.abs(lat);
       const gravel = Math.max(1 - THREE.MathUtils.smoothstep(d, 5.4, 7.6), town * (lat > 0 ? 1 - river : 1));
@@ -192,6 +194,20 @@ function* scatterTrees(z0: number, rand: () => number): Generator<void, Plant[]>
   return list;
 }
 
+/** 우듬지 반지름 / 키, 한가운데 그늘의 짙기 */
+const CROWN: Partial<Record<PlantKind, [number, number]>> = {
+  oak: [0.62, 0.6], wide: [0.68, 0.55], round: [0.6, 0.55], firA: [0.24, 0.6], firB: [0.28, 0.6], firC: [0.4, 0.65],
+  bushA: [1.1, 0.6], bushB: [0.8, 0.6], bushC: [1.2, 0.5],
+};
+function shadeUnder(list: Plant[]): Plant[] {
+  for (const p of list) {
+    const [reach, amount] = CROWN[p.kind]!;
+    castShade(p.x, p.z, Math.max(p.height * reach, 1.4), amount); // 그림 한 칸(1.25m)보다 작으면 깜빡인다
+  }
+  commitShade();
+  return list;
+}
+
 /** 길가 풀. 가까운 청크에서만 보인다. */
 function* scatterGrass(z0: number, rand: () => number): Generator<void, Plant[]> {
   const list: Plant[] = [];
@@ -215,7 +231,7 @@ function* scatterGrass(z0: number, rand: () => number): Generator<void, Plant[]>
       list.push({ kind: 'flower', x, y: y - 0.04, z, height: 0.45 + rand() * 0.35, rot: (patch % 8 + 0.5) / 8, tint: [b, b, b] });
       continue;
     }
-    const k = 0.8 + rand() * 0.45;
+    const k = (0.8 + rand() * 0.45) * (0.45 + 0.55 * openAt(x, z)); // 나무 밑 풀은 땅과 함께 어둡다
     list.push({ kind: 'grass', x, y: y - 0.05, z, height: 0.3 + rand() * 0.3 + dry * 0.25, rot: rand(), tint: [k * (0.72 + dry * 0.5), k * (0.92 + dry * 0.14), k * 0.62] });
   }
   return list;
@@ -394,6 +410,7 @@ class Chunk {
   /** 메쉬를 하나씩 만들어 바로 붙인다. 그래픽 메모리로 올리는 일도 여러 프레임에 나뉜다. */
   private *build(): Steps {
     const z0 = -this.index * CHUNK_LENGTH;
+    openShade(this.index);
     const rand = mulberry32(this.index * 9973 + 17);
     const add = (mesh: THREE.Object3D | null) => { if (mesh) this.group.add(mesh); };
 
@@ -414,7 +431,7 @@ class Chunk {
     yield;
     this.rocks = yield* buildRocks(scatterRocks(z0, rand));
     add(this.rocks);
-    add(buildPlants(nearFirst(yield* scatterTrees(z0, rand), z0), true));
+    add(buildPlants(nearFirst(shadeUnder(yield* scatterTrees(z0, rand)), z0), true));
     const grass = buildPlants(nearFirst(yield* scatterGrass(z0, rand), z0), false);
     if (grass) grass.visible = false; // 가까워지면 ChunkManager가 켠다
     this.grass = grass;

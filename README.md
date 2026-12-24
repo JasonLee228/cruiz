@@ -35,6 +35,7 @@ src/
   car/camera.ts     카메라 모드
   car/gearbox.ts    차종별 구동계 (엔진 힘, 변속, 공기저항, 엔진브레이크)
   audio.ts          주행 소리. 엔진 녹음을 길게 재생하는 일은 engineTape.js
+  ui/updateToast.ts 새 버전이 배포되면 새로고침 안내 (빌드마다 생기는 version.json과 비교)
   world/path.ts     도로 중심선과 지형 높이 (z의 함수라 이음매 없이 무한)
   world/chunks.ts   80m 청크 단위로 지형·도로·나무 생성/제거
   world/sky.ts      하루 순환(아침→한낮→노을→밤→새벽), 하늘 사진, 해와 달, 반사

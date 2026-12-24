@@ -9,6 +9,7 @@ import { texturesReady } from './world/textures';
 import { Sky } from './world/sky';
 import { disposeGroup, Landmarks } from './world/landmarks';
 import { loadCarId, mountCarPicker } from './ui/carPicker';
+import { watchForUpdate } from './ui/updateToast';
 import { createPost } from './post';
 import { Quality } from './quality';
 import { Sound } from './audio';
@@ -243,6 +244,8 @@ function frame(): void {
   post.render();
   requestAnimationFrame(frame);
 }
+
+if (import.meta.env.PROD) watchForUpdate();
 
 // 테스트·스크린샷용 훅
 (window as unknown as { cruiz: unknown }).cruiz = { car, sky, rig, start, quality, renderer, input, world, sound };

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Paint, Pt, Swatch, View } from './paint';
+import type { Row } from './sculpt';
 
 const PI2 = Math.PI / 2;
 const { smoothstep, lerp } = THREE.MathUtils;
@@ -23,15 +24,26 @@ export function spline(p: Pt[]): (x: number) => number {
 /** 초타원 모서리: 끝(0)에서 r만큼 들어오면 1 */
 const round = (t: number, r: number, p: number): number => (t >= r ? 1 : (1 - (1 - Math.max(t, 0) / r) ** p) ** (1 / p));
 
-export interface Body {
+/** 어느 차에나 있는 큰 치수 */
+export interface Frame {
   front: number;
   rear: number;
   width: number;
   bottom: number;
-  /** 앞뒤 끝이 모이는 높이 */
-  mid: number;
   /** 보닛·허리선·트렁크 윗선 [z, y] */
   top: Pt[];
+  arch: number;
+  axles: Pt;
+  wheelR: number;
+}
+
+/** 점을 직접 놓아 빚은 차체. 지붕까지 한 장으로 이어진다 */
+export interface Carved extends Frame { rows: Row[] }
+
+/** 옆모습과 단면 비율로 만드는 차체. 캐빈은 따로 얹는다 */
+export interface Body extends Frame {
+  /** 앞뒤 끝이 모이는 높이 */
+  mid: number;
   /** 앞·뒤 끝을 위에서 본 둥글기(가로), 옆에서 본 둥글기(세로), 모남(클수록 각짐) */
   nose: { across: number; down: number; p: number };
   tail: { across: number; down: number; p: number };
@@ -46,9 +58,12 @@ export interface Body {
   /** 바퀴 위 펜더가 옆·위로 부푸는 정도 (m) */
   flare: number;
   crest?: number;
-  arch: number;
-  axles: Pt;
-  wheelR: number;
+  /** 보닛 위로 앞뒤로 달리는 한 쌍의 솟은 줄: 가운데에서 떨어진 거리, 폭, 높이 (m) */
+  bulge?: { x: number; w: number; h: number };
+  /** 옆면의 접힌 선: [z, y] 점을 잇는 선 바로 아래가 depth만큼 파이고 fade 아래까지 서서히 돌아온다 (m) */
+  folds?: { line: Pt[]; depth: number; fade: number }[];
+  /** 앞(end -1)·뒤(1) 얼굴의 움푹한 곳: 가운데 (±x, y), 반지름, 깊이 (m). 깊이가 음수면 솟는다 */
+  dents?: { end: 1 | -1; at: Pt; r: Pt; depth: number }[];
 }
 
 export interface Cabin {
@@ -63,72 +78,16 @@ export interface Cabin {
   corner: number;
 }
 
-/** 차체와 캐빈의 곡면 정의. 그림을 그릴 때도 같은 함수로 위치를 찾아 유리와 틈이 면에 정확히 앉는다. */
+/** 캐빈의 곡면 정의. 그림을 그릴 때도 같은 함수로 위치를 찾아 유리와 틈이 면에 정확히 앉는다. */
 export class Shell {
   readonly top: (z: number) => number;
-  private side: (h: number) => number;
-  private noseLine: (y: number) => number;
-  private tailLine: (y: number) => number;
   private line: THREE.Vector3[];
   readonly height: number;
 
-  constructor(readonly b: Body, readonly c: Cabin) {
+  constructor(readonly b: Frame, readonly c: Cabin) {
     this.top = spline(b.top);
-    this.side = spline(b.side);
-    this.noseLine = spline(b.noseLine);
-    this.tailLine = spline(b.tailLine);
     this.line = new THREE.CatmullRomCurve3(c.line.map(([z, y]) => new THREE.Vector3(0, y, z)), false, 'centripetal').getSpacedPoints(200);
     this.height = Math.max(...this.line.map((p) => p.y));
-  }
-
-  private ends(z: number): { w: number; hi: number; lo: number } {
-    const { b } = this;
-    const a = z - b.front;
-    const e = b.rear - z;
-    const w = round(a, b.nose.across, b.nose.p) * round(e, b.tail.across, b.tail.p);
-    const h = round(a, b.nose.down, 2.4) * round(e, b.tail.down, 2.4);
-    return { w: (w * b.width) / 2, hi: b.mid + (this.top(z) - b.mid) * h, lo: b.mid - (b.mid - b.bottom) * h };
-  }
-
-  /** 바퀴집이 파고든 높이. 바퀴집 밖이면 바닥 높이 */
-  private archY(z: number, lo: number): number {
-    const { arch, axles, wheelR } = this.b;
-    for (const a of axles) {
-      const d = Math.abs(z - a);
-      if (d < arch) return Math.max(lo, wheelR + Math.sqrt(arch * arch - d * d));
-    }
-    return lo;
-  }
-
-  /** 차체 표면. t: 0~1 옆면(아래→어깨), 1~2 어깨→가운데 */
-  bodyPoint(z: number, t: number, out = new THREE.Vector3()): THREE.Vector3 {
-    const { b } = this;
-    const { w, hi, lo } = this.ends(z);
-    const span = Math.max(hi - lo, 1e-6);
-    let y: number;
-    let x: number;
-    if (t <= 1) {
-      const h = lerp((this.archY(z, lo) - lo) / span, b.shoulder, t);
-      y = lo + h * span;
-      x = w * this.side(h);
-    } else {
-      const f = (t - 1) * PI2;
-      y = lo + span * (b.shoulder + (1 - b.shoulder) * Math.sin(f) ** (2 / b.square));
-      x = t >= 2 ? 0 : w * this.side(b.shoulder) * Math.cos(f) ** (2 / b.square);
-    }
-    // 펜더: 바퀴 둘레가 부풀고, 바퀴집 가장자리에 접힌 턱이 선다
-    for (const a of b.axles) {
-      const d = Math.hypot(z - a, y - b.wheelR);
-      const k = Math.exp(-(((d - b.arch) / 0.24) ** 2));
-      const upper = 0.25 + 0.75 * smoothstep(y, b.wheelR - 0.12, b.wheelR + 0.2);
-      const lip = Math.exp(-(((d - b.arch) / 0.02) ** 2)) * 0.006;
-      if (t <= 1) x += (b.flare * k * upper + lip) * (w * 2 / b.width);
-      if (b.crest && t > 1) y += b.crest * Math.exp(-(((z - a) / 0.42) ** 2)) * Math.exp(-(((x / (w || 1) - 0.76) / 0.17) ** 2));
-    }
-    const dz = this.noseLine(y) * smoothstep(z, b.front, b.front + 0.42);
-    const nose = this.noseLine(y) - dz;
-    const tail = this.tailLine(y) * smoothstep(z, b.rear - 0.42, b.rear);
-    return out.set(x, y, z + nose - tail);
   }
 
   /** 캐빈 표면. s: 0 앞유리 밑 ~ 1 뒷유리 밑, t: 0~1 옆면, 1~2 지붕 모서리→가운데 */
@@ -216,6 +175,84 @@ export class Shell {
   }
 }
 
+/** 비율로 만드는 차체의 표면 */
+export class Loft extends Shell {
+  private side: (h: number) => number;
+  private noseLine: (y: number) => number;
+  private tailLine: (y: number) => number;
+  private folds: { y: (z: number) => number; from: number; to: number; depth: number; fade: number }[];
+
+  constructor(readonly b: Body, c: Cabin) {
+    super(b, c);
+    this.side = spline(b.side);
+    this.noseLine = spline(b.noseLine);
+    this.tailLine = spline(b.tailLine);
+    this.folds = (b.folds ?? []).map((f) => ({ ...f, y: spline(f.line), from: f.line[0][0], to: f.line[f.line.length - 1][0] }));
+  }
+
+  private ends(z: number): { w: number; hi: number; lo: number } {
+    const { b } = this;
+    const a = z - b.front;
+    const e = b.rear - z;
+    const w = round(a, b.nose.across, b.nose.p) * round(e, b.tail.across, b.tail.p);
+    const h = round(a, b.nose.down, 2.4) * round(e, b.tail.down, 2.4);
+    return { w: (w * b.width) / 2, hi: b.mid + (this.top(z) - b.mid) * h, lo: b.mid - (b.mid - b.bottom) * h };
+  }
+
+  /** 바퀴집이 파고든 높이. 바퀴집 밖이면 바닥 높이 */
+  private archY(z: number, lo: number): number {
+    const { arch, axles, wheelR } = this.b;
+    for (const a of axles) {
+      const d = Math.abs(z - a);
+      if (d < arch) return Math.max(lo, wheelR + Math.sqrt(arch * arch - d * d));
+    }
+    return lo;
+  }
+
+  /** 차체 표면. t: 0~1 옆면(아래→어깨), 1~2 어깨→가운데 */
+  bodyPoint(z: number, t: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const { b } = this;
+    const { w, hi, lo } = this.ends(z);
+    const span = Math.max(hi - lo, 1e-6);
+    let y: number;
+    let x: number;
+    if (t <= 1) {
+      const h = lerp((this.archY(z, lo) - lo) / span, b.shoulder, t);
+      y = lo + h * span;
+      x = w * this.side(h);
+    } else {
+      const f = (t - 1) * PI2;
+      y = lo + span * (b.shoulder + (1 - b.shoulder) * Math.sin(f) ** (2 / b.square));
+      x = t >= 2 ? 0 : w * this.side(b.shoulder) * Math.cos(f) ** (2 / b.square);
+    }
+    // 펜더: 바퀴 둘레가 부풀고, 바퀴집 가장자리에 접힌 턱이 선다
+    for (const a of b.axles) {
+      const d = Math.hypot(z - a, y - b.wheelR);
+      const k = Math.exp(-(((d - b.arch) / 0.24) ** 2));
+      const upper = 0.25 + 0.75 * smoothstep(y, b.wheelR - 0.12, b.wheelR + 0.2);
+      const lip = Math.exp(-(((d - b.arch) / 0.02) ** 2)) * 0.006;
+      if (t <= 1) x += (b.flare * k * upper + lip) * (w * 2 / b.width);
+      if (b.crest && t > 1) y += b.crest * Math.exp(-(((z - a) / 0.42) ** 2)) * Math.exp(-(((x / (w || 1) - 0.76) / 0.17) ** 2));
+    }
+    if (t <= 1) for (const f of this.folds) {
+      const d = f.y(z) - y;
+      if (d <= 0 || d > f.fade) continue;
+      const ends = smoothstep(z, f.from, f.from + 0.35) * (1 - smoothstep(z, f.to - 0.35, f.to));
+      x -= f.depth * ends * smoothstep(d, 0, 0.055) * (1 - d / f.fade) ** 1.5;
+    }
+    if (b.bulge && t > 1) y += b.bulge.h * Math.exp(-(((x - b.bulge.x) / b.bulge.w) ** 4)) * smoothstep(z, b.front + 0.02, b.front + 0.5) * (1 - smoothstep(z, b.axles[0] + 0.2, b.axles[0] + 0.75));
+    const dz = this.noseLine(y) * smoothstep(z, b.front, b.front + 0.42);
+    const nose = this.noseLine(y) - dz;
+    const tail = this.tailLine(y) * smoothstep(z, b.rear - 0.42, b.rear);
+    let push = 0;
+    for (const { end, at, r, depth } of b.dents ?? []) {
+      const e = end < 0 ? z - b.front : b.rear - z;
+      if (e < 0.6) push -= end * depth * Math.exp(-(((x - at[0]) / r[0]) ** 2) - ((y - at[1]) / r[1]) ** 2) * (1 - smoothstep(e, 0.25, 0.6));
+    }
+    return out.set(x, y, z + nose - tail + push);
+  }
+}
+
 /** 부품을 한 덩어리로 모은다. 색은 도장 그림의 좌표(uv)로 정하고, 꼭짓점 색은 그늘(1 = 그대로)로 쓴다. */
 export class Parts {
   private pos: number[] = [];
@@ -256,7 +293,7 @@ export class Parts {
   }
 
   /** 격자 곡면에 도장 그림을 입힌다. pick은 면의 방향을 보고 어느 그림을 쓸지(null이면 면을 뺀다) 정한다. */
-  sheet(rows: THREE.Vector3[][], pick: (n: THREE.Vector3, c: THREE.Vector3) => View | Swatch | null): void {
+  sheet(rows: THREE.Vector3[][], pick: (n: THREE.Vector3, c: THREE.Vector3) => View | Swatch | null, normals?: THREE.Vector3[]): void {
     const cols = rows[0].length;
     const g = new THREE.BufferGeometry().setFromPoints(rows.flat());
     const quad: number[] = [];
@@ -265,7 +302,8 @@ export class Parts {
       quad.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
     }
     g.setIndex(quad);
-    g.computeVertexNormals();
+    if (normals) g.setAttribute('normal', new THREE.Float32BufferAttribute(normals.flatMap((v) => v.toArray()), 3));
+    else g.computeVertexNormals();
     const p = g.attributes.position;
     const n = g.attributes.normal;
     const seen = new Map<string, number>();
@@ -325,7 +363,7 @@ export class Parts {
 
 export function flipX(g: THREE.BufferGeometry): THREE.BufferGeometry {
   g.scale(-1, 1, 1);
-  const i = g.index!;
+  const i = g.index ?? g.setIndex(Array.from({ length: g.attributes.position.count }, (_, k) => k)).index!;
   for (let k = 0; k < i.count; k += 3) { const a = i.getX(k); i.setX(k, i.getX(k + 1)); i.setX(k + 1, a); }
   // scale()은 음수 배율에서도 법선을 올바르게 뒤집는다
   return g;
@@ -357,7 +395,7 @@ export function rod(path: THREE.Vector3[], a: number, b = a, up = new THREE.Vect
   const w = seg + 1;
   for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < seg; j++) {
     const q = i * w + j;
-    idx.push(q, q + 1, q + w, q + 1, q + w + 1, q + w);
+    idx.push(q, q + w, q + 1, q + 1, q + w, q + w + 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

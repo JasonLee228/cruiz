@@ -193,6 +193,8 @@ window.addEventListener('keydown', (e) => {
 
 input.onToggleCamera = () => rig.next();
 const manualBtn = document.getElementById('btn-manual')!;
+const autoKey = document.getElementById('key-auto')!;
+const manualKey = document.getElementById('key-manual')!;
 function syncMode(): void {
   const mode = input.state.mode;
   hudMode.hidden = mode === 'assist';
@@ -200,6 +202,8 @@ function syncMode(): void {
   hudMode.classList.toggle('manual', mode === 'manual');
   autoBtn.setAttribute('aria-pressed', String(mode === 'auto'));
   manualBtn.setAttribute('aria-pressed', String(input.manual));
+  autoKey.setAttribute('aria-pressed', String(mode === 'auto'));
+  manualKey.setAttribute('aria-pressed', String(mode === 'manual'));
 }
 input.onModeChange = syncMode;
 
@@ -209,6 +213,17 @@ input.bindPedal(document.getElementById('pedal-down')!, -1);
 autoBtn.addEventListener('click', () => input.toggleAutopilot());
 manualBtn.addEventListener('click', () => input.toggleManual());
 document.getElementById('btn-camera')!.addEventListener('click', () => rig.next());
+
+// 설정 패널의 단축키 목록은 눌러서도 쓴다. 핸들과 속도는 누르고 있는 동안만 듣는다.
+input.bindSteer(document.getElementById('key-left')!, -1);
+input.bindSteer(document.getElementById('key-right')!, 1);
+input.bindPedal(document.getElementById('key-up')!, 1);
+input.bindPedal(document.getElementById('key-down')!, -1);
+autoKey.addEventListener('click', () => input.toggleAutopilot());
+manualKey.addEventListener('click', () => input.toggleManual());
+document.getElementById('key-camera')!.addEventListener('click', () => rig.next());
+document.getElementById('key-car')!.addEventListener('click', () => picker.next());
+document.getElementById('key-map')!.addEventListener('click', () => changeMap(otherMap()));
 
 // 출발 전에는 자동 주행으로 천천히 달리며 배경처럼 보여준다.
 let started = false;
@@ -225,6 +240,7 @@ function start(): void {
   garage.hidden = false;
   pedals.hidden = false;
   input.active = true;
+  settingsPanel.querySelectorAll('button').forEach((b) => { b.disabled = false; }); // 운전 조작은 출발한 뒤에만
   input.setMode(input.freeMode);
   car.autoPace = true;
   syncMode();

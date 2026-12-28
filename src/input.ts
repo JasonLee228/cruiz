@@ -52,17 +52,26 @@ export class Input {
     target.addEventListener('pointercancel', release);
   }
 
-  /** 터치 페달 버튼: 누르고 있는 동안만 가속/감속한다. 화면 터치(핸들)와 따로 센다. */
+  /** 페달 버튼: 누르고 있는 동안만 가속/감속한다. 화면 터치(핸들)와 따로 센다. */
   bindPedal(button: HTMLElement, dir: 1 | -1): void {
+    this.bindHold(button, this.pedals, dir);
+  }
+
+  /** 핸들 버튼: 누르고 있는 동안만 돌린다. */
+  bindSteer(button: HTMLElement, dir: 1 | -1): void {
+    this.bindHold(button, this.touches, dir);
+  }
+
+  private bindHold(button: HTMLElement, held: Map<number, number>, dir: 1 | -1): void {
     button.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       try { button.setPointerCapture(e.pointerId); } catch { /* 합성 이벤트 등 */ }
-      this.pedals.set(e.pointerId, dir);
+      held.set(e.pointerId, dir);
       button.classList.add('pressed');
     });
     const release = (e: PointerEvent) => {
-      this.pedals.delete(e.pointerId);
-      if (![...this.pedals.values()].includes(dir)) button.classList.remove('pressed');
+      held.delete(e.pointerId);
+      if (![...held.values()].includes(dir)) button.classList.remove('pressed');
     };
     button.addEventListener('pointerup', release);
     button.addEventListener('pointercancel', release);

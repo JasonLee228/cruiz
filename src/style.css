@@ -71,10 +71,19 @@ body.driving::after { opacity: 1; }
   padding: 20px; border-radius: 16px; background: var(--panel-solid);
 }
 .keys { display: grid; gap: 12px; list-style: none; padding: 0 0 16px; margin: 0 0 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
-kbd {
+kbd, .key {
   display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; margin-right: 4px;
   border-radius: 6px; background: rgba(246, 244, 239, 0.14); font: inherit; font-size: 13px;
 }
+.key { padding: 0; border: 0; vertical-align: middle; touch-action: none; }
+.key-row {
+  display: block; width: calc(100% + 16px); margin: -6px -8px; padding: 6px 8px; border: 0; border-radius: 8px;
+  background: none; text-align: left; transition: background-color 0.2s var(--ease);
+}
+.key-row:hover:enabled { background: rgba(246, 244, 239, 0.07); }
+.key:hover:enabled { background: rgba(246, 244, 239, 0.26); }
+.key.pressed:enabled, .key-row[aria-pressed='true'] kbd { background: var(--accent); color: var(--ink); }
+.key:disabled, .key-row:disabled { opacity: 0.5; cursor: default; }
 .touch-hint { display: none; margin: 0; font-size: 14px; line-height: 1.6; word-break: keep-all; }
 .toggle { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; cursor: pointer; border-radius: 4px; }
 .toggle input { width: 16px; height: 16px; accent-color: var(--accent); }

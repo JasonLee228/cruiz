@@ -15,6 +15,9 @@ export type DriveMode = 'auto' | 'assist' | 'manual';
 
 const MANUAL_KEY = 'cruiz.manual';
 
+/** 글쇠 자리로 읽는다. 글자로 읽으면 한글 입력 상태에서 A가 ㅁ으로 들어온다. */
+const keyOf = (e: KeyboardEvent): string => e.code.replace('Key', '').toLowerCase();
+
 /** 키보드와 터치를 하나의 상태로 모은다. */
 export class Input {
   readonly state: InputState = { steer: 0, throttle: 0, mode: 'assist' };
@@ -32,15 +35,15 @@ export class Input {
   constructor(target: HTMLElement) {
     try { this.manual = localStorage.getItem(MANUAL_KEY) === '1'; } catch { /* 무시 */ }
     window.addEventListener('keydown', (e) => {
-      if (e.repeat) return;
-      const key = e.key.toLowerCase();
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; // 브라우저 단축키(Ctrl+S 등)는 운전 키가 아니다
+      const key = keyOf(e);
       this.keys.add(key);
       if (key === 'c') this.onToggleCamera();
-      if (this.active && key === 'a') this.toggleAutopilot();
+      if (this.active && key === 'f') this.toggleAutopilot();
       if (this.active && key === 'm') this.toggleManual();
       if (key.startsWith('arrow')) e.preventDefault();
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('keyup', (e) => this.keys.delete(keyOf(e)));
     window.addEventListener('blur', () => this.keys.clear());
 
     target.addEventListener('pointerdown', (e) => {
@@ -93,8 +96,8 @@ export class Input {
 
   update(): void {
     let steer = 0;
-    if (this.keys.has('arrowleft')) steer -= 1;
-    if (this.keys.has('arrowright')) steer += 1;
+    if (this.keys.has('arrowleft') || this.keys.has('a')) steer -= 1;
+    if (this.keys.has('arrowright') || this.keys.has('d')) steer += 1;
     for (const dir of this.touches.values()) steer += dir;
     this.state.steer = Math.max(-1, Math.min(1, steer));
 

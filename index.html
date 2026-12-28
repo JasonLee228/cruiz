@@ -39,13 +39,13 @@
       </nav>
       <div id="settings-panel" hidden>
         <ul class="keys">
-          <li><kbd>←</kbd><kbd>→</kbd> 핸들</li>
-          <li><kbd>↑</kbd><kbd>↓</kbd> 속도</li>
-          <li><kbd>A</kbd> 자동 주행</li>
-          <li><kbd>M</kbd> 매뉴얼 (차선 유지 끄기)</li>
-          <li><kbd>C</kbd> 카메라</li>
-          <li><kbd>V</kbd> 차 바꾸기</li>
-          <li><kbd>N</kbd> 맵 바꾸기</li>
+          <li><kbd>←</kbd><kbd>→</kbd><kbd>A</kbd><kbd>D</kbd> 핸들</li>
+          <li><kbd>↑</kbd><kbd>↓</kbd><kbd>W</kbd><kbd>S</kbd> 속도</li>
+          <li><button type="button" id="key-auto" class="key-row" aria-pressed="false" disabled><kbd>F</kbd> 자동 주행</button></li>
+          <li><button type="button" id="key-manual" class="key-row" aria-pressed="false" disabled><kbd>M</kbd> 매뉴얼 (차선 유지 끄기)</button></li>
+          <li><button type="button" id="key-camera" class="key-row"><kbd>C</kbd> 카메라</button></li>
+          <li><button type="button" id="key-car" class="key-row"><kbd>V</kbd> 차 바꾸기</button></li>
+          <li><button type="button" id="key-map" class="key-row"><kbd>N</kbd> 맵 바꾸기</button></li>
         </ul>
         <p class="touch-hint">화면 왼쪽/오른쪽을 눌러 핸들을 돌리고, 오른쪽 아래 페달로 속도를 바꿔요. MANUAL을 켜면 차선 유지가 꺼져 굽이마다 직접 핸들을 돌려야 해요</p>
         <label class="toggle"><input type="checkbox" id="opt-fps" /> FPS 표시</label>

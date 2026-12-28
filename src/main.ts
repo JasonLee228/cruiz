@@ -150,7 +150,7 @@ window.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.repeat || !started) return;
-  if (e.key.toLowerCase() === 'v') picker.next();
+  if (e.code === 'KeyV') picker.next();
   if (e.key === 'Escape') setGarageOpen(false);
 });
 
@@ -188,11 +188,13 @@ const otherMap = (): MapId => (mapAt(car.z) === 'city' ? 'coast' : 'city');
 document.querySelectorAll<HTMLElement>('[data-map-set]').forEach((b) => b.addEventListener('click', () => changeMap(b.dataset.mapSet as MapId)));
 document.getElementById('btn-map')!.addEventListener('click', () => changeMap(otherMap()));
 window.addEventListener('keydown', (e) => {
-  if (!e.repeat && e.key.toLowerCase() === 'n') changeMap(otherMap());
+  if (!e.repeat && e.code === 'KeyN') changeMap(otherMap());
 });
 
 input.onToggleCamera = () => rig.next();
 const manualBtn = document.getElementById('btn-manual')!;
+const autoKey = document.getElementById('key-auto')!;
+const manualKey = document.getElementById('key-manual')!;
 function syncMode(): void {
   const mode = input.state.mode;
   hudMode.hidden = mode === 'assist';
@@ -200,6 +202,8 @@ function syncMode(): void {
   hudMode.classList.toggle('manual', mode === 'manual');
   autoBtn.setAttribute('aria-pressed', String(mode === 'auto'));
   manualBtn.setAttribute('aria-pressed', String(input.manual));
+  autoKey.setAttribute('aria-pressed', String(mode === 'auto'));
+  manualKey.setAttribute('aria-pressed', String(mode === 'manual'));
 }
 input.onModeChange = syncMode;
 
@@ -209,6 +213,13 @@ input.bindPedal(document.getElementById('pedal-down')!, -1);
 autoBtn.addEventListener('click', () => input.toggleAutopilot());
 manualBtn.addEventListener('click', () => input.toggleManual());
 document.getElementById('btn-camera')!.addEventListener('click', () => rig.next());
+
+// 설정 패널의 단축키 목록은 눌러서도 쓴다.
+autoKey.addEventListener('click', () => input.toggleAutopilot());
+manualKey.addEventListener('click', () => input.toggleManual());
+document.getElementById('key-camera')!.addEventListener('click', () => rig.next());
+document.getElementById('key-car')!.addEventListener('click', () => picker.next());
+document.getElementById('key-map')!.addEventListener('click', () => changeMap(otherMap()));
 
 // 출발 전에는 자동 주행으로 천천히 달리며 배경처럼 보여준다.
 let started = false;
@@ -225,6 +236,7 @@ function start(): void {
   garage.hidden = false;
   pedals.hidden = false;
   input.active = true;
+  settingsPanel.querySelectorAll('button').forEach((b) => { b.disabled = false; }); // 운전 조작은 출발한 뒤에만
   input.setMode(input.freeMode);
   car.autoPace = true;
   syncMode();
@@ -233,7 +245,8 @@ function start(): void {
 startButton.addEventListener('click', start);
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('.car-picker')) return;
-  if (!started && (e.key.startsWith('Arrow') || (!(e.target instanceof HTMLButtonElement) && (e.key === 'Enter' || e.key === ' ')))) start();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!started && (/^(Arrow|Key[WASD]$)/.test(e.code) || (!(e.target instanceof HTMLButtonElement) && (e.key === 'Enter' || e.key === ' ')))) start();
 });
 
 window.addEventListener('resize', () => {

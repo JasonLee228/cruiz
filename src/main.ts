@@ -150,7 +150,7 @@ window.addEventListener('pointerdown', (e) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.repeat || !started) return;
-  if (e.key.toLowerCase() === 'v') picker.next();
+  if (e.code === 'KeyV') picker.next();
   if (e.key === 'Escape') setGarageOpen(false);
 });
 
@@ -188,7 +188,7 @@ const otherMap = (): MapId => (mapAt(car.z) === 'city' ? 'coast' : 'city');
 document.querySelectorAll<HTMLElement>('[data-map-set]').forEach((b) => b.addEventListener('click', () => changeMap(b.dataset.mapSet as MapId)));
 document.getElementById('btn-map')!.addEventListener('click', () => changeMap(otherMap()));
 window.addEventListener('keydown', (e) => {
-  if (!e.repeat && e.key.toLowerCase() === 'n') changeMap(otherMap());
+  if (!e.repeat && e.code === 'KeyN') changeMap(otherMap());
 });
 
 input.onToggleCamera = () => rig.next();
@@ -214,11 +214,7 @@ autoBtn.addEventListener('click', () => input.toggleAutopilot());
 manualBtn.addEventListener('click', () => input.toggleManual());
 document.getElementById('btn-camera')!.addEventListener('click', () => rig.next());
 
-// 설정 패널의 단축키 목록은 눌러서도 쓴다. 핸들과 속도는 누르고 있는 동안만 듣는다.
-input.bindSteer(document.getElementById('key-left')!, -1);
-input.bindSteer(document.getElementById('key-right')!, 1);
-input.bindPedal(document.getElementById('key-up')!, 1);
-input.bindPedal(document.getElementById('key-down')!, -1);
+// 설정 패널의 단축키 목록은 눌러서도 쓴다.
 autoKey.addEventListener('click', () => input.toggleAutopilot());
 manualKey.addEventListener('click', () => input.toggleManual());
 document.getElementById('key-camera')!.addEventListener('click', () => rig.next());
@@ -249,7 +245,8 @@ function start(): void {
 startButton.addEventListener('click', start);
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).closest?.('.car-picker')) return;
-  if (!started && (e.key.startsWith('Arrow') || (!(e.target instanceof HTMLButtonElement) && (e.key === 'Enter' || e.key === ' ')))) start();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!started && (/^(Arrow|Key[WASD]$)/.test(e.code) || (!(e.target instanceof HTMLButtonElement) && (e.key === 'Enter' || e.key === ' ')))) start();
 });
 
 window.addEventListener('resize', () => {

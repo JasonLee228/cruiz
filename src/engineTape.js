@@ -3,6 +3,7 @@
 // 많이 어긋나거나 페달을 밟고 떼면 폭발 박자를 맞춰 다른 곳으로 겹쳐 넘어간다.
 // 변속할 때는 변속이 끝난 뒤의 회전수(aim)에 맞는 곳으로 한 번만 넘어가고, 재생 속도를 미끄러뜨려 회전수를 따라간다.
 
+const BLIP_FADE = 0.08; // 다운시프트는 짧게 겹쳐야 회전수가 솟는 순간이 또렷하다
 const FADE = 0.25; // 겹치는 시간(s)
 const LOOSE = 0.04; // 이 정도 어긋남은 녹음 그대로 둔다. 실제 엔진도 정속에서 이만큼 오르내린다
 const LIMIT = 0.32; // 녹음과 게임 회전수가 이만큼(로그) 벗어나면 옮긴다
@@ -24,6 +25,8 @@ class EngineTape extends AudioWorkletProcessor {
     this.cur = null;
     this.old = null;
     this.fade = 1;
+    this.fadeTime = FADE;
+    this.blip = 0; // 1: 다운시프트가 시작돼 곧 넘어간다, 2: 회전수를 올리는 소리를 내는 중
     this.time = 0;
     this.since = 0;
     this.trend = 0; // 게임 회전수가 변하는 빠르기 (로그/초)
@@ -73,6 +76,7 @@ class EngineTape extends AudioWorkletProcessor {
   }
 
   pick(rpm, load) {
+    const blip = this.blip === 1; // 잠깐 낼 소리라 오래 이어지는지보다 힘차게 회전수를 올리는 녹음인지가 중요하다
     let best = null;
     let bestCost = Infinity;
     for (const c of this.cycles) {
@@ -80,7 +84,7 @@ class EngineTape extends AudioWorkletProcessor {
       if (this.cycles[c.end].t - c.t < 1 || (off > 0.35 && best)) continue;
       // 다른 녹음으로 왔다 갔다 하면 음색이 흔들리므로 되도록 같은 녹음에 머문다
       const other = this.cur && this.cur.c.take !== c.take ? 1.5 : 0;
-      const cost = other + off * 8 + 1.5 * Math.abs(c.pull - load) - this.hold(c, rpm) + 3.5 * Math.exp((c.used - this.time) / 20) + Math.random();
+      const cost = other + off * 8 + (blip ? 5 : 1.5) * Math.abs(c.pull - load) - (blip ? 0 : this.hold(c, rpm)) + 3.5 * Math.exp((c.used - this.time) / 20) + Math.random();
       if (cost < bestCost) { bestCost = cost; best = c; }
     }
     return best;
@@ -134,6 +138,9 @@ class EngineTape extends AudioWorkletProcessor {
       this.cur.gain = Math.min(2, Math.max(0.5, (this.old.gain * this.level(this.old.c)) / this.level(c)));
     }
     this.fade = this.old ? 0 : 1;
+    this.fadeTime = this.blip === 1 ? BLIP_FADE : FADE;
+    if (this.blip === 1) this.cur.gain = 1; // 힘을 쓰는 녹음 본래의 크기로 바로 솟는다
+    this.blip = this.blip === 1 ? 2 : 0;
     this.since = 0;
     this.pickedLoad = load;
     this.pickedOff = Math.abs(Math.log(c.rpm / aim));
@@ -161,11 +168,12 @@ class EngineTape extends AudioWorkletProcessor {
     const dt = n / sampleRate;
     this.time += dt;
     this.since += dt;
-    this.load += (target - this.load) * (1 - Math.exp(-dt / 0.25));
+    this.load += (target - this.load) * (1 - Math.exp(-dt / (this.blip ? 0.06 : 0.25)));
     const load = this.load;
     // 변속으로 aim이 한 번에 바뀌는 순간은 빼고, 같은 단에서 회전수가 변하는 빠르기만 본다
     const step = this.last ? Math.log(aim / this.last) : 0;
     if (Math.abs(step) < 0.08) this.trend += (step / dt - this.trend) * (1 - Math.exp(-dt / 0.15));
+    if (step > 0.08) this.blip = 1;
     this.last = aim;
     const limit = Math.abs(Math.log(rpm / aim)) > 0.03 ? GLIDE : LIMIT;
     if (this.cur) {
@@ -175,7 +183,9 @@ class EngineTape extends AudioWorkletProcessor {
       const ending = this.cycles[c.end].at - pos < FADE * 1.4 * sampleRate;
       const lost = Math.abs(Math.log(c.rpm / aim)) > Math.max(LIMIT, this.pickedOff + 0.1);
       const pedal = Math.abs(load - this.pickedLoad) > 0.5;
-      if (!this.old && (ending || (lost && this.since > 0.3) || (pedal && this.since > 0.8))) this.jump(rpm, aim, target);
+      if (!this.old && (ending || (lost && this.since > 0.3) || (pedal && this.since > (this.blip ? 0.25 : 0.8)) || this.blip === 1)) {
+        this.jump(rpm, aim, this.blip === 1 ? Math.max(target, 0.8) : target);
+      }
     } else {
       this.jump(rpm, aim, target);
     }
@@ -191,7 +201,7 @@ class EngineTape extends AudioWorkletProcessor {
       this.cur.pos += this.cur.rate;
       if (this.old) {
         this.old.pos += this.old.rate;
-        this.fade += 1 / (FADE * sampleRate);
+        this.fade += 1 / (this.fadeTime * sampleRate);
         if (this.fade >= 1) this.old = null;
       }
     }

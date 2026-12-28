@@ -34,4 +34,22 @@ for (const id of Object.keys(DRIVETRAINS) as CarId[]) {
   assert(speed === 0 && gear === 1 && downs >= d.tops.length - 1 && ups >= d.tops.length - 1, `${id} 속도 ${speed} ${gear}단 올림 ${ups} 내림 ${downs}`);
   console.log(id, `최고 ${Math.round(fastest * 3.6)}km/h`, line.join(' · '));
 }
+// 최고 속도에서 브레이크를 끝까지: 회전수를 살려 가며 한 단씩 내리고, 그때마다 엔진이 회전수를 맞추느라 솟아야 한다
+for (const id of Object.keys(DRIVETRAINS) as CarId[]) {
+  const d = DRIVETRAINS[id];
+  const box = new Gearbox();
+  let speed = d.max, gear = d.tops.length, blip = 0, flare = 0;
+  box.setCar(id, speed);
+  for (let t = 0; speed > 0 && t < 30; t += 1 / 60) {
+    speed = box.drive(1 / 60, speed, -1, speed, 0);
+    if (box.gear < gear) {
+      assert(gear - box.gear === 1 && (gear < d.tops.length || box.rev > 0.5), `${id} ${gear}→${box.gear}단 ${box.rpm}rpm`);
+      assert(gear === d.tops.length || (blip > 0.5 && flare > 1.03), `${id} ${gear}단으로 내릴 때 회전수가 솟지 않았다 ${blip} ${flare}`);
+      gear = box.gear; blip = flare = 0;
+    }
+    blip = Math.max(blip, box.blip);
+    flare = Math.max(flare, box.rpm / box.settled);
+  }
+  assert(gear === 1, `${id} 멈췄는데 ${gear}단`);
+}
 console.log('통과');

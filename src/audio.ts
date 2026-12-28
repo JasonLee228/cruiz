@@ -265,17 +265,18 @@ export class Sound {
     this.waveGain.gain.setTargetAtTime(0.04 + night * 0.02, t, 1);
   }
 
-  private updateEngine(e: Engine, t: number, { rpm, settled, throttle, load }: Gearbox): void {
+  private updateEngine(e: Engine, t: number, { rpm, settled, throttle, blip, load }: Gearbox): void {
     const tone = TONE[e.id];
     // 실제 엔진처럼 회전수와 힘이 조금씩 흔들린다. 일정하게 달려도 한 음으로 굳지 않는다.
     const sway = Math.sin(t * 0.9) + 0.6 * Math.sin(t * 2.3 + 1) + 0.4 * Math.sin(t * 5.9);
     e.rpm.setTargetAtTime(rpm, t, 0.03);
     // 재생할 곳은 변속이 끝난 뒤의 회전수와 페달로 고른다. 변속하는 동안 힘이 살짝 빠지는 것은 음량으로만 낸다.
     e.aim.setValueAtTime(settled, t);
-    e.load.setTargetAtTime(throttle, t, 0.03);
+    e.load.setTargetAtTime(Math.max(throttle, blip), t, 0.03);
     load = Math.max(0, load + 0.04 * sway);
     const rev = rpm / DRIVETRAINS[e.id].redline;
-    e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, 0.1);
-    e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, 0.1);
+    const quick = blip > 0 ? 0.03 : 0.1; // 다운시프트의 '부웅'은 바로 커져야 들린다
+    e.filter.frequency.setTargetAtTime(tone.closed * (tone.open / tone.closed) ** Math.min(1, load * 0.75 + rev * 0.35), t, quick);
+    e.out.gain.setTargetAtTime(tone.gain * (0.45 + 0.45 * rev + 0.6 * load), t, quick);
   }
 }
